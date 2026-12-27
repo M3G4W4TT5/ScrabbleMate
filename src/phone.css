@@ -1,0 +1,255 @@
+.phoneOnly,#captureGuide{display:none}
+.phoneMode .wrap{
+ --gutter:clamp(12px,4.2vw,24px);width:100%;max-width:580px;
+ display:flex;flex-direction:column;min-height:100dvh;
+ padding:max(8px,env(safe-area-inset-top)) max(var(--gutter),env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(var(--gutter),env(safe-area-inset-left));
+}
+.phoneMode header{flex:none;height:clamp(50px,7dvh,68px);margin-bottom:10px}
+.phoneMode .brand{display:none}
+.phoneMode nav{width:100%;grid-template-columns:repeat(6,1fr);gap:clamp(5px,1.9vw,10px)}
+.phoneMode .tool{width:100%;height:43px;border-radius:14px}
+.phoneMode .tool span{display:none}
+.phoneMode :is(.boardSpace,#bag,#manual,#clear,.legend,#scanRow){display:none}
+.phoneMode main{display:flex;flex:1;flex-direction:column;align-items:stretch;gap:clamp(10px,1.9dvh,20px)}
+.phoneMode aside,.phoneMode .extras{display:contents}
+.phoneMode .clockPanel{order:-3;border-radius:26px;padding:clamp(16px,3.8dvh,32px) 22px 22px}
+.phoneMode .clock>div{display:block;flex:1;min-width:0}
+.phoneMode .who{font-size:clamp(16px,4.3vw,21px);line-height:1.2}
+.phoneMode .who svg{display:inline}
+.phoneMode #time{font-size:clamp(60px,min(22vw,11dvh),108px);letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+.phoneMode #clockHint:not(:empty){display:block;flex:none;font-size:clamp(12px,3.4vw,16px);font-weight:normal;margin-left:auto;color:#dfd7ff}
+.phoneMode:not(.phoneEntry) #time{text-align:center}
+.phoneMode #run{position:absolute;inset:0;width:100%;height:100%;padding:0;border-radius:inherit;background:transparent;touch-action:manipulation}
+.phoneMode #run:focus-visible{outline-offset:-4px}
+.phoneMode #run:active:enabled{background:#ffffff12;transform:none}
+.phoneMode #run :is(svg,span),.phoneMode.phoneEntry #clockHint:not(:empty){display:none}
+.phoneMode .meter{height:7px;margin-top:12px}
+.phoneMode .scores{
+ order:-2;display:grid;grid-template-columns:1fr;gap:6px;padding:12px;
+ margin-block:auto;border-radius:23px;
+}
+.phoneMode .scores .top{display:flex;margin:0;padding:2px 6px 6px}
+.phoneMode .scores h2{font-size:19px}
+.phoneMode .scores .player{
+ display:flex;align-items:center;justify-content:flex-start;flex-direction:row;
+ min-height:clamp(47px,8.4dvh,80px);gap:12px;padding:7px 12px;text-align:left;border-radius:16px;
+}
+.phoneMode .scores .face{display:block;width:clamp(32px,5.5dvh,54px);height:auto}
+.phoneMode .scores .name{font-size:clamp(17px,5.3vw,24px);overflow-wrap:anywhere;line-height:1.1}
+.phoneMode .player strong{font-size:clamp(24px,7.8vw,36px);margin-left:auto}
+.phoneMode #lastPlay{display:flex;align-items:center;justify-content:space-between;font-size:15px;gap:10px;color:#625b78;padding:0 6px}
+#lastPlay span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lastPlay strong{white-space:nowrap;color:var(--ink)}
+.phoneMode .inputCard{background:none;box-shadow:none;border:0;padding:0}
+.phoneMode .turnActions{gap:10px;margin:0}
+.phoneMode .turnActions button{height:clamp(54px,8.2dvh,72px);font-size:clamp(19px,5.5vw,25px);border-radius:17px}
+.phoneMode #challenge{margin:0 0 10px;width:100%;height:46px;font-size:17px;border-radius:14px}
+.phoneMode #pass{width:29%;min-width:0;padding-inline:0;color:#574d70;font-size:18px}
+.phoneMode #scan svg{width:25px;height:25px}
+.phoneMode #word{display:none}
+.phoneMode #tally{flex-direction:column;gap:3px}
+.phoneMode #tallyValue{font-size:clamp(40px,7.5dvh,68px)}
+.phoneMode #tallyLabel{font-size:19px}
+.phoneMode #turnNotice strong{font-size:clamp(30px,9vw,54px)}
+.phoneMode #notice{bottom:max(15px,env(safe-area-inset-bottom));line-height:1.4}
+/* Short screens keep the score and clock together without tiny tap targets. */
+@media(max-height:740px){
+ .phoneMode .wrap{padding-top:max(4px,env(safe-area-inset-top))}
+ .phoneMode main{gap:9px}
+ .phoneMode header{margin-bottom:5px}
+ .phoneMode .clockPanel{padding:14px 18px}
+ .phoneMode .meter{margin-top:5px}
+ .phoneMode .scores{padding:8px;gap:3px}
+ .phoneMode .scores .player{min-height:44px;padding-block:4px}
+ .phoneMode .scores .face{width:32px}
+ .phoneMode .scores .name{font-size:17px}
+ .phoneMode .player strong{font-size:25px}
+ .phoneMode #challenge{height:41px;margin-bottom:8px}
+}
+@media(max-height:635px){
+ .phoneMode .scores .top{display:none}
+ .phoneMode #time{font-size:48px}
+ .phoneMode .clockPanel{padding-block:10px}
+ .phoneMode #lastPlay{display:none}
+}
+/* Entry and review are a single self-contained panel, including corrections. */
+.phoneEntry:not(.counting) :is(.scores,#lastPlay,#challenge,#pass,#editRead,#clearRead,#cancelRead){display:none}
+.phoneEntry:not(.counting) .clockPanel{padding:12px 18px;border-radius:17px}
+.phoneEntry:not(.counting) .clock>div{display:flex;flex-direction:row;justify-content:space-between}
+.phoneEntry:not(.counting) :is(#run,.meter){display:none}
+.phoneEntry:not(.counting) #time{font-size:32px}
+.phoneEntry:not(.counting) .inputCard{padding:16px;background:white;border-radius:22px;border:1px solid var(--line);box-shadow:var(--shadow)}
+.phoneEntry:not(.counting) #entryTop{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+#entryHeading{font-size:22px}
+#cancelEntry{width:42px;height:42px;background:#f4f2fa;border-radius:12px}
+#entryPlayer,#entryScore{display:none}
+.phonePoints:not(.counting) :is(#entryTip,#word){display:block}
+.phonePoints #word{font-size:20px;height:50px}
+.phonePoints #entryTip{margin:8px 0}
+:is(.phonePoints,.phoneBoard):not(.counting) #entryType{display:inline-flex;font-size:15px;min-width:0;padding:0 12px}
+.phoneEntry .turnActions{margin-top:14px}
+.phoneEntry .reviewRow{justify-content:center}
+.phoneEntry #proposal{font-size:15px}
+.phoneEntry #turnDetails{margin-bottom:12px}
+.phoneEntry #moveError{margin-top:10px}
+.phoneEntry :is(.reviewTools,.scanEdit) button,.phoneEntry #retryRead{height:44px;min-width:44px}
+.phoneEntry #cameraReview{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
+.phoneEntry #doubt:empty,.phoneEntry #editTiles:empty{display:none}
+.phoneEntry .reviewTools{margin:0}
+.phoneEntry #doubt{order:5;width:100%}
+.phoneEntry #editTiles{order:6}
+.phoneEntry.counting :is(.inputCard,#word){display:none}
+.phoneMode dialog.setup{padding:18px;max-height:94dvh}
+.phoneMode form#setup{gap:12px}
+.phoneMode .switch button{height:37px;width:35px}
+.phoneMode .setup .pair label{font-size:13px}
+.phoneMode dialog .actions button,.phoneMode .camera button{min-height:46px}
+.phoneMode .camera{width:min(96vw,540px);padding:16px;max-height:96dvh}
+.phoneMode .camera #cameraView{container-type:normal;display:grid;place-items:center;justify-self:center}
+.phoneMode #liveBoard{display:block;max-height:46dvh;max-width:100%;width:auto;height:auto}
+.phoneMode #cameraView:has(video:not([hidden])) #captureGuide{
+ display:block;position:absolute;inset:0;margin:auto;width:min(88%,41dvh);height:88%;pointer-events:none;
+ filter:drop-shadow(0 1px 3px #0008);
+}
+.phoneMode #cameraView:has(.found) #captureGuide{opacity:0}
+.phoneMode #cameraOutline{stroke-width:4}
+.phoneMode #camNow{width:100%;flex:1 0 100%;font-size:20px;gap:9px;min-height:54px}
+.phoneMode #cameraAdvice{font-size:14px}
+.phoneMode #frameStatus{margin-top:12px}
+.phoneMode .camera .actions{gap:10px}
+.phoneMode .camera .actions .quiet{padding-inline:10px;font-size:14px;line-height:1.1}
+.phoneMode #nativeShot{flex-basis:100%}
+@media(orientation:landscape) and (max-height:500px){
+ .phoneMode .wrap{max-width:940px;padding-inline:max(12px,env(safe-area-inset-left),env(safe-area-inset-right))}
+ .phoneMode:not(.phoneEntry) main{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr auto;align-content:center}
+ .phoneMode:not(.phoneEntry) .scores{grid-column:2;grid-row:1/4;align-self:center}
+ .phoneMode .clockPanel{grid-column:1;grid-row:1}
+ .phoneMode:not(.phoneEntry) .inputCard{grid-column:1;grid-row:3}
+ .phoneMode .camera{width:96vw}
+ .phoneMode .camera #cameraView{max-width:45vw}
+ .phoneMode #cameraView:has(video:not([hidden])) #captureGuide{width:min(88%,58dvh)}
+ .phoneMode #framing{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;align-items:center}
+ .phoneMode #cameraView{grid-row:1/4;align-self:center}
+ .phoneMode #liveBoard{max-height:66dvh}
+ .phoneMode #cameraAdvice{margin-bottom:0}
+ .phoneMode #frameStatus,.phoneMode .camera .actions{margin:0}
+ .phoneMode .camera .actions{gap:6px}
+ .phoneMode .camera .actions button{min-height:39px;height:auto;padding-block:7px}
+}
+@media(max-width:360px), (orientation:landscape) and (max-height:500px){
+ .phoneMode .who{font-size:15px}
+ .phoneMode .who svg{display:none}
+ .phoneMode #clockHint:not(:empty){font-size:12px}
+ .phoneMode:not(.phoneEntry) .turnActions button{font-size:18px;padding-inline:6px;gap:6px}
+}
+#clockOptions{background:#f6f4fc;border-radius:12px;padding:0 12px}
+#clockSummary{cursor:pointer;line-height:1.3;padding:13px 0;color:#5639b5;font-weight:bold}
+#clockOptions[open]{display:grid;gap:8px;padding-bottom:12px}
+#clockOptions .pair,#clockOptions .note{margin-top:9px}
+#detectedGuides{display:none}
+.phoneMode #detectedGuides{display:block;stroke-width:1.5;stroke-opacity:.75;fill:none}
+
+.phoneMode #who{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.phoneMode .who{min-width:0}
+.phoneMode .clock #run,.phoneMode .who svg{flex:none}
+.phoneMode #time{flex-shrink:0}
+.phoneMode .player .name{min-width:0}
+.phoneMode #modal .top h2,.phoneMode #cameraTitle{font-size:21px}
+.phoneMode .camera .top{margin-bottom:12px}
+.phoneMode .camera #cameraClose,.phoneMode #modal #close{width:42px;height:42px}
+
+/* The board takes the available square between the score and tile keys.
+   In landscape the same controls move alongside it. */
+.phoneBoard:not(.counting) .wrap{
+ --key:clamp(34px,5.7dvh,52px);--tool:clamp(37px,5.6dvh,46px);
+ --sp:clamp(5px,1.3dvh,12px);--edge:clamp(7px,2.4vw,16px);
+ padding:max(6px,env(safe-area-inset-top)) max(var(--edge),env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(var(--edge),env(safe-area-inset-left));
+ height:100dvh;
+}
+.phoneBoard:not(.counting) :is(header,.clockPanel,#turnDetails,#moveError){display:none}
+.phoneBoard:not(.counting) main{
+ min-height:0;display:grid;grid-template-columns:minmax(0,1fr);
+ grid-template-areas:'entry' 'map' 'tools' 'help' 'keys' 'confirm';
+ grid-template-rows:auto minmax(200px,1fr) auto auto auto auto;gap:var(--sp)
+}
+.phoneBoard:not(.counting) .inputCard{display:contents}
+.phoneBoard:not(.counting) #entryTop{grid-area:entry;gap:10px;margin:0;padding:0 3px}
+.phoneBoard #cancelEntry{order:-1;background:white;border:1px solid var(--line);height:var(--tool);width:var(--tool)}
+#entryTitle{flex:1;min-width:0}
+.phoneBoard :is(#entryHeading,#entryPlayer){display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;line-height:1.15}
+.phoneBoard #entryHeading{font-size:clamp(18px,2.7dvh,24px)}
+.phoneBoard #entryPlayer{font-size:14px;color:#686082;font-weight:bold}
+.phoneBoard #entryScore{display:block;color:#5331bb;background:#eae3ff;padding:7px 14px;border-radius:13px;font-size:clamp(19px,2.8dvh,26px);font-variant-numeric:tabular-nums}
+.phoneBoard:not(.counting) #boardSpace{
+ grid-area:map;display:grid;place-items:center;min-height:0;container-type:size
+}
+.phoneBoard #boardWindow{
+ width:min(100cqw,100cqh);aspect-ratio:1;container-type:normal;
+ overflow:auto;scrollbar-width:none;overscroll-behavior:contain;border-radius:10px;
+ padding:0;border:0;box-shadow:0 0 0 3px white,0 2px 6px #34305020;
+}
+.phoneBoard #boardWindow::-webkit-scrollbar{display:none}
+.phoneBoard #board{
+ grid-template-columns:repeat(15,minmax(0,1fr));grid-template-rows:repeat(15,minmax(0,1fr));
+ width:100%;gap:.42%;container-type:inline-size;touch-action:pan-x pan-y pinch-zoom;
+}
+.phoneBoard #board.magnified{width:max(710px,200%)}
+.phoneBoard .axis{display:none}
+.phoneBoard .cell{font-size:2.55cqw;border-radius:1cqw;-webkit-touch-callout:none}
+.phoneBoard .cell:not(.dL,.tL,.tW,.dW,.letter){background-color:#e7e5f0}
+.phoneBoard .letter{font-size:4.15cqw}
+.phoneBoard .letter em{font-size:1.65cqw;right:5%;bottom:9%}
+.phoneBoard .cell.selected:not(.letter) .cursorArrow{border:none}
+.phoneBoard .star .cursorArrow svg{color:white}
+.phoneBoard .cell.selected:not(.letter,.star,.tW,.dW,.tL,.dL) .cursorArrow{inset:0;width:100%;height:100%}
+.phoneBoard .cell.selected{box-shadow:0 0 0 .4cqw var(--purple)}
+.phoneBoard :is(.cell.new,#phoneKeys button){touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.phoneBoard .cell.dropTarget{outline:2px solid #4520b8;background:#c4b5ff;z-index:2}
+.lifting{opacity:.42}
+#liftedTile{
+ position:fixed;left:-26px;top:-76px;pointer-events:none;z-index:99;
+ display:grid;place-items:center;width:52px;height:52px;background:#6644dc;
+ box-shadow:inset 0 -4px 0 #4623ae,0 5px 16px #2b175152;color:white;border-radius:10px;font-size:27px;font-weight:bold
+}
+#liftedTile small{font-size:12px;line-height:1;align-self:start}
+.phoneBoard #phoneTools{grid-area:tools;display:flex;align-items:center;gap:7px}
+#phoneTools button{
+ background:white;color:#5a487a;height:var(--tool);min-width:var(--tool);border-radius:13px;
+ border:1px solid var(--line);box-shadow:0 2px 0 #20104006;flex:none
+}
+#phoneTools #phoneDirection{margin-right:auto;min-width:0;padding:0 13px;background:#eae4ff;color:#502fb4;border-color:#e5dcff;font-size:16px}
+#phoneTools button:disabled,#phoneKeys button:disabled{opacity:.48}
+.phoneBoard #entryTip{
+ grid-area:help;display:block;text-align:center;align-self:center;line-height:1.22;
+ font-size:clamp(13px,3.55vw,16px);text-wrap:balance;max-height:4.9em;overflow:auto
+}
+.phoneBoard #entryTip.danger{color:#aa294d}
+.phoneBoard #phoneKeys{
+ --kg:clamp(3px,1.05vw,6px);grid-area:keys;display:grid;gap:calc(var(--kg) + 2px);
+}
+#phoneKeys>div{display:flex;justify-content:center;gap:var(--kg)}
+#phoneKeys button{
+ height:var(--key);flex:1;min-width:0;position:relative;
+ border-radius:clamp(6px,2vw,10px);box-shadow:0 2px 0 #d9b477;
+ color:#362449;background:#ffe4a8;font-size:clamp(16px,5.2vw,23px);padding:0 1px 5px 0;
+}
+#phoneKeys button:active{background:#ffcb6e;transform:translateY(2px);box-shadow:none}
+#phoneKeys small{font-size:clamp(8px,2.35vw,11px);position:absolute;right:11%;bottom:4%;line-height:1}
+#phoneKeys :is(#phoneBlank,#phoneBack){flex:1.75;color:#513785;background:#e8e2f6;box-shadow:0 2px 0 #c6bada;padding:0;font-size:13px}
+#phoneKeys #phoneBlank[aria-pressed=true]{color:white;background:#a52870;box-shadow:0 2px 0 #7f144e}
+.phoneBoard .turnActions{grid-area:confirm;margin:0}
+.phoneBoard .turnActions button{height:clamp(44px,6.6dvh,62px);font-size:20px;border-radius:15px}
+@media(orientation:landscape) and (max-height:500px){
+ .phoneBoard:not(.counting) .wrap{--key:clamp(30px,10.6dvh,46px);--tool:clamp(32px,10.6dvh,44px);--sp:clamp(4px,1.6dvh,9px);--edge:10px}
+ .phoneBoard:not(.counting) main{
+  grid-template-columns:minmax(0,1fr) minmax(270px,49%);column-gap:13px;
+  grid-template-areas:'map entry' 'map tools' 'map help' 'map keys' 'map confirm';
+  grid-template-rows:auto auto 1fr auto auto;
+ }
+ .phoneBoard #entryTip{font-size:13px;max-height:2.5em}
+ #phoneKeys button{font-size:17px}
+ .phoneBoard #phoneKeys{--kg:3px}
+ #phoneKeys small{font-size:8px;right:6%}
+ #phoneTools #phoneDirection{font-size:14px;padding:0 8px;gap:4px}
+}
+.phoneBoard .turnActions .primary:disabled{background:#e3def3;color:#746b90;box-shadow:0 3px 0 #d2cce3}

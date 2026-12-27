@@ -1,0 +1,252 @@
+// Port of ocr/field.py. The bundled masks are rendered from DM Sans, never
+// from captures. Match at half size first, then retest five letters.
+const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ';
+const rotateCell=(p,k)=>{
+ for(let j=0;j<k;j++)p=(14-p%15)*15+Math.floor(p/15);
+ return p;
+};
+function rotatePixels(a,n,k){
+ for(let j=0;j<k;j++)a=a.map((_,i)=>a[(i%n)*n+n-1-Math.floor(i/n)]);
+ return a;
+}
+function half(a,n){
+ const out=new Float32Array(n*n/4);
+ for(let y=0,k=0;y<n;y+=2)for(let x=0;x<n;x+=2){
+  const i=y*n+x;out[k++]=(a[i]+a[i+1]+a[i+n]+a[i+n+1])*.25;
+ }
+ return out;
+}
+function normalise(a){
+ const avg=mean(a),norm=Math.sqrt(a.reduce((s,v)=>s+(v-avg)**2,0));
+ return a.map(v=>(v-avg)/norm);
+}
+function makeBank(){
+ const masks=Float32Array.from(atob('@@masks@@'),ch=>ch.charCodeAt(0));
+ return range(ABC.length,i=>range(3,j=>{
+  const start=(i*3+j)*1024,raw=masks.slice(start,start+1024);
+  const variants=[1,.9].map(height=>[0,-9,9].map(angle=>{
+   const a=angle*Math.PI/180,s=Math.sin(a),c=Math.cos(a);
+   return normalise(raw.map((_,i)=>{
+    const x=i%32-15.5,y=(Math.floor(i/32)-15.5)/height;
+    return sample(raw,32,32,15.5+c*x-s*y,15.5+s*x+c*y);
+   }));
+  }));
+  return {small:normalise(half(raw,32)),variants};
+ }));
+}
+let bank;
+function matcher(a,n,size,cost){
+ // Integral images give a shared normalizer at every possible displacement.
+ const stride=n+1,S=new Float64Array(stride*stride),Q=new Float64Array(S.length);
+ for(let y=0;y<n;y++){
+  let total=0,square=0;
+  for(let x=0;x<n;x++){
+   const v=a[y*n+x],k=(y+1)*stride+x+1;
+   total+=v;square+=v*v;S[k]=S[k-stride]+total;Q[k]=Q[k-stride]+square;
+  }
+ }
+ const edge=n-size,r=edge*.5,width=edge+1;
+ const norm=new Float32Array(width*width),penalty=new Float32Array(norm.length);
+ for(let y=0,k=0;y<=edge;y++)for(let x=0;x<=edge;x++,k++){
+  const i=y*stride+x,j=i+size*stride;
+  const total=S[j+size]-S[j]-S[i+size]+S[i];
+  const square=Q[j+size]-Q[j]-Q[i+size]+Q[i];
+  norm[k]=1/Math.sqrt(Math.max(1,square-total*total/(size*size)));
+  penalty[k]=cost*((x-r)**2+(y-r)**2)/(r*r);
+ }
+ return (t,cx=r,cy=r,radius=r,step=2)=>{
+  let score=-Infinity,bx=0,by=0;
+  function search(x0,y0,x1,y1,inc){
+   for(let y=Math.max(0,y0);y<=Math.min(edge,y1);y+=inc)
+    for(let x=Math.max(0,x0);x<=Math.min(edge,x1);x+=inc){
+     let product=0;
+     for(let j=0,k=0;j<size;j++){
+      const end=(y+j)*n+x+size;
+      for(let p=end-size;p<end;p+=4,k+=4)
+       product+=a[p]*t[k]+a[p+1]*t[k+1]+a[p+2]*t[k+2]+a[p+3]*t[k+3];
+     }
+     const idx=y*width+x,value=product*norm[idx]-penalty[idx];
+     if(value>score){score=value;bx=x;by=y}
+    }
+  }
+  search(cx-radius,cy-radius,cx+radius,cy+radius,step);
+  if(step>1)search(bx-1,by-1,bx+1,by+1,1);
+  return {score,x:bx,y:by};
+ };
+}
+function coarse(ink,english){
+ const small=half(ink,64);
+ return range(4,k=>{
+  const match=matcher(rotatePixels(small,32,k),32,16,.09);
+  return (english?bank.slice(0,26):bank).map((row,j)=>{
+   const best=row.map(t=>match(t.small)).sort((a,b)=>b.score-a.score)[0];
+   return {...best,j};
+  }).sort((a,b)=>b.score-a.score);
+ });
+}
+function refineLetters(ink,k,ranked){
+ const match=matcher(rotatePixels(ink,64,k),64,32,.047);
+ return ranked.slice(0,5).map(({j,x,y})=>{
+  const scores=[0,1].map(h=>{
+   let top=-1;
+   for(const t of bank[j])for(const mask of t.variants[h])
+    top=Math.max(top,match(mask,2*x,2*y,4).score);
+   return top;
+  });
+  return {j,score:mean(scores)};
+ }).sort((a,b)=>b.score-a.score);
+}
+function ringContrast(gray,p,k,level){
+ const pixels=rotatePixels(patch(gray,p,74),74,k).map(v=>Math.min(255,Math.floor(v*123/Math.max(level,1))));
+ const ink=pixels.map(v=>clip(120-v,0,100)),match=matcher(ink,74,32,0);
+ const best=bank[0].map((t,j)=>({...match(t.variants[0][0]),j})).sort((a,b)=>b.score-a.score)[0];
+ const top=best.y+[6,5,3][best.j],cx=best.x+15.5;
+ if(top<8)return null;
+ const contrast=range(7,y=>{
+  const line=range(19,x=>sample(pixels,74,74,cx+x-9,top-8+y));
+  return .5*(mean(line.slice(0,5))+mean(line.slice(-5)))-mean(line.slice(6,13));
+ });
+ return mean(contrast.sort((a,b)=>b-a).slice(0,2));
+}
+function patch(gray,p,n=64){
+ const first=(48+48*Math.floor(p/15)-n/2)*768+48+48*(p%15)-n/2;
+ const out=new Float32Array(n*n);
+ for(let i=0;i<n;i++)out.set(gray.subarray(first+i*768,first+i*768+n),i*n);
+ return out;
+}
+function localInk(gray){
+ const kernel=range(7,i=>Math.exp(-((i-3)**2)/(2*1.6**2))),scale=sum(kernel);
+ let smooth=Float32Array.from(gray);
+ for(const step of [1,768]){
+  smooth=smooth.map((_,i)=>{
+   let v=0;
+   for(let j=0;j<7;j++)v+=kernel[j]*(smooth[i+(j-3)*step]||0);
+   return v/scale;
+  });
+ }
+ const bg=extreme(extreme(Uint8ClampedArray.from(smooth),768,768,8,true),768,768,8,false);
+ return bg.map((v,i)=>Math.max(0,Math.round(v-smooth[i])));
+}
+function tileInfo(gray,data,p){
+ const pixels=patch(gray,p),middle=[],centre=[],color=[0,0,0],rim=[0,0,0,0];
+ for(let y=8;y<56;y++)for(let x=8;x<56;x++){
+  const v=pixels[y*64+x];
+  if(y<14)rim[0]+=v;if(y>=50)rim[1]+=v;if(x<14)rim[2]+=v;if(x>=50)rim[3]+=v;
+  if(y>=16&&y<48&&x>=16&&x<48)middle.push(v);
+  if(y>=17&&y<47&&x>=17&&x<47)centre.push(v);
+  if(y>=21&&y<43&&x>=21&&x<43){
+   const i=(768*(16+y+48*Math.floor(p/15))+16+x+48*(p%15))*4;
+   for(let j=0;j<3;j++)color[j]+=data[i+j]/484;
+  }
+ }
+ middle.sort((a,b)=>a-b);centre.sort((a,b)=>a-b);
+ const level=middle[800],contrast=level-middle[102],low=centre[27];
+ const flat=low>level*.81&&centre[873]-low<level*.26;
+ const edge=Math.min(...rim)/288,brightEdge=Math.max(...rim)/288;
+ return {p,pixels,level,contrast,low,flat,edge,brightEdge,chroma:color.map(v=>v/(mean(color)+12)),peak:0};
+}
+function neighbours(tiles,p){
+ return [p-15,p+15,p-1,p+1].filter(j=>tiles[j]&&Math.abs(j%15-p%15)<=1).map(j=>tiles[j]);
+}
+function detectBlanks(tiles){
+ const anchors=tiles.filter(t=>t.peak>.87),printed=tiles.filter(t=>t.peak>.85);
+ if(!printed.length)return;
+ const anchor=anchors.length?median(anchors.map(t=>t.level)):tiles[112].level;
+ const stock=range(3,j=>median(printed.map(t=>t.chroma[j]))),possible=[];
+ for(const t of tiles){
+  const {p,level,peak,edge}=t;
+  const near=anchors.filter(a=>Math.abs(p%15-a.p%15)<=2&&Math.abs(Math.floor(p/15)-Math.floor(a.p/15))<=2);
+  const reference=(sum(near.map(a=>a.level))+2*anchor)/(near.length+2),ratio=level/reference;
+  t.shadow=reference>140&&ratio<.86&&edge>.79*level;
+  const distance=Math.hypot(...stock.map((v,i)=>v-t.chroma[i]));
+  if(level<=45||ratio<=.84||ratio>=1.10||peak>=.68||distance>=.25)continue;
+  // Glare from a raised tile can fill part of the next cell. The
+  // shifted windows below can land entirely inside that white patch.
+  // In bright light, a blank without a distinct dark edge needs an
+  // even centred face and some falloff on all four sides.
+  if(reference>200&&edge>=.75*level&&(t.low<.95*level||t.brightEdge>=.99*level))continue;
+  let spread=Infinity;
+  for(const a of [13,18,23])for(const b of [13,18,23]){
+   let total=0,square=0;
+   for(let y=b;y<b+28;y++)for(let x=a;x<a+28;x++){
+    const v=t.pixels[y*64+x];total+=v;square+=v*v;
+   }
+   const avg=total/784;
+   spread=Math.min(spread,Math.sqrt(Math.max(0,square/784-avg*avg))/Math.max(1,avg));
+  }
+  // A displaced blank between printed faces can expose less of the
+  // dark rim. Require a close stock match as well as a smooth interior.
+  const bridge=distance<.10&&neighbours(tiles,p).filter(a=>a.peak>.85).length>=2;
+  if((t.flat||(edge<(bridge ? .60 : .48)*level&&spread<.065))&&(ratio>.93||level<140||edge<.75*level)){
+   t.error=spread+.4*(level>=250 ? .25 : Math.abs(ratio-1));possible.push(t);
+  }
+ }
+ for(const t of possible.sort((a,b)=>a.error-b.error).slice(0,2))t.blank=true;
+}
+function connected(tiles,accept){
+ if(!accept(tiles[112]))return [];
+ const queue=[112],seen=new Set(queue);
+ for(const p of queue)for(const j of [p-15,p+15,p-1,p+1]){
+  if(tiles[j]&&Math.abs(j%15-p%15)<=1&&!seen.has(j)&&accept(tiles[j])){
+   seen.add(j);queue.push(j);
+  }
+ }
+ return queue.map(p=>tiles[p]);
+}
+function readFaces(frame,{m},english=false){
+ bank??=makeBank();
+ const coeff=surfaceFit(frame,m),plane=facePlane(m),preview=raster(frame,m,coeff,plane);
+ const gray=luminance(preview),tiles=range(225,p=>tileInfo(gray,preview.data,p));
+ let local;
+ for(const t of tiles){
+  const clipped=t.level>=250;
+  const good=!clipped&&t.level>clip(tiles[112].level*.54,38,85)&&t.contrast>Math.max(16,t.level*.27);
+  // A clipped face loses the thinner parts of the print. Look for
+  // weaker strokes only when even the darkest rim is bright.
+  const minContrast=clipped&&t.edge>=.75*t.level ? .14 : .22;
+  t.faint=!good&&t.level>70&&t.level-t.low>t.level*minContrast;
+  if(!good&&!t.faint)continue;
+  t.ink=t.faint?patch(local??=localInk(gray),t.p):t.pixels.map(v=>Math.max(0,t.level-v));
+  // Compress local ink intensity so a few dark strokes don't dominate.
+  if(clipped)t.ink=t.ink.map(Math.sqrt);
+  t.ranks=coarse(t.ink,english);
+  t.peak=Math.max(...t.ranks.map(r=>r[0].score));
+ }
+ detectBlanks(tiles);
+ const seeds=connected(tiles,t=>t.blank||(!t.shadow&&t.peak>.78));
+ const support=range(4,k=>sum(seeds.map(t=>t.blank?0:Math.max(0,t.ranks[k][0].score-.80))));
+ const order=[0,1,2,3].sort((a,b)=>support[b]-support[a]),best=order[0];
+ const ambiguous=(support[best]-support[order[1]])/Math.max(1,seeds.length)<.02;
+ const eligible=(t,limit)=>t.blank||(!t.shadow&&t.ranks?.[best][0].score>limit);
+ for(const t of connected(tiles,t=>eligible(t,.68))){
+  if(t.blank)continue;
+  t.accept=eligible(t,.78);
+  t.ranks[best]=refineLetters(t.ink,best,t.ranks[best]);
+  t.recovered=!t.accept&&t.ranks[best][0].score>=(t.faint ? .80 : .85);
+ }
+ // Recover faint links supported by two clear neighbours and an
+ // unambiguous fine match. Keep them flagged in every reading.
+ for(const t of tiles)if(t.faint&&t.accept===false&&!t.recovered){
+  const [a,b]=t.ranks[best];
+  t.recovered=a.score>=.78&&a.score-b.score>=.04&&neighbours(tiles,t.p).filter(v=>v.accept).length>=2;
+ }
+ const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered):[];
+ const views=range(4,k=>{
+  const cells={},blanks=[],uncertain=[];
+  for(const t of placed){
+   const p=rotateCell(t.p,k);
+   if(t.blank){cells[p]='?';blanks.push(p);continue}
+   const [first,second]=t.ranks[k];
+   let c=first.score>=.68?ABC[first.j]:'?',doubt=t.recovered||first.score<.8||first.score-second.score<.04;
+   if(!english&&c==='A'){
+    const signal=ringContrast(gray,t.p,k,t.level);
+    if(signal>=16)c='Å';
+    if(signal===null||signal>=10)doubt=true;
+   }
+   cells[p]=c;if(doubt)uncertain.push(p);
+  }
+  return {cells,blanks,uncertain};
+ });
+ return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous,
+  glare:tiles.filter(t=>t.level>=250).length>4};
+}

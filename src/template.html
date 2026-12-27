@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="da">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#2c2348">
+<meta name="description" content="ScrabbleMate · Hold styr på tid og point i Scrabble. Track scores, time turns and scan your board in Danish or English.">
+<meta name="application-name" content="ScrabbleMate">
+<meta name="apple-mobile-web-app-title" content="ScrabbleMate">
+<link rel="icon" type="image/svg+xml" href="@@logo@@">
+<title>ScrabbleMate · Dansk Scrabble</title>
+<style>
+/*fonts*/
+:root{--ink:#221e37;--soft:#716d82;--purple:#6644dc;--line:#e4e1eb;--lav:#f0ebff;--shadow:0 3px 0 #30205907,0 6px 20px #39315f04}
+*{box-sizing:border-box}
+body{margin:0;background:#f7f6fb;color:var(--ink);font:15px DM,Arial,sans-serif}
+button,input{font:inherit;color:inherit}
+button{border:none;background:none;cursor:pointer;touch-action:manipulation;font-weight:bold;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0;transition:background .15s,transform .15s}
+button:active:not(:disabled){transform:translateY(1px)}
+button:disabled{cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid #9863ff;outline-offset:2px}
+svg{width:20px;height:20px;flex-shrink:0;vertical-align:middle}
+h1,h2,p{margin:0}h1{font-size:30px;letter-spacing:-1.4px}h2{font-size:20px;letter-spacing:-.7px}
+[hidden]{display:none!important}
+.wrap{--rail:clamp(340px,35vw,392px);--size:min(665px, max(568px,calc(100dvh - 146px)));max-width:min(1100px,calc(var(--size) + 422px));width:94%;margin:auto;padding-bottom:22px}
+header,.row,.top,.player,.clock,.round,.actions,.legend,.log{display:flex;align-items:center}
+header,.top,.row,.legend,.log{justify-content:space-between}
+header{height:clamp(74px,10.5vh,104px)}
+.brand{display:flex;align-items:center;gap:12px}
+.brand h1,.welcome #modalHeading{display:flex;align-items:center;line-height:1.15;letter-spacing:-.05em}
+.brand span,.welcome #modalHeading span{color:var(--purple)}
+.brand h1::before,.welcome #modalHeading::before{
+ content:"";width:1.66em;aspect-ratio:10/9;background:url("@@logo@@") center/contain no-repeat;margin-right:.32em
+}
+.welcome #modalHeading{font-size:clamp(22px,6.6vw,27px)}
+nav{
+ gap:9px;width:var(--rail);display:grid;grid-template-columns:repeat(3,1fr) 2.45fr repeat(2,1fr)
+}
+nav .tool{width:100%;padding:0;min-width:0}
+#newGameBtn{color:#5633bc;background:#f0ebff;border-color:#dbd0ff}
+@media(max-width:860px){
+ .brand{display:none}
+ nav{width:100%;grid-template-columns:repeat(6,1fr);gap:clamp(5px,1.9vw,10px)}
+}
+.tool,.quiet,.primary,.clockBtn{border-radius:13px;padding:0 16px;height:44px}
+.tool,.quiet{background:white;border:1px solid var(--line);box-shadow:0 2px 0 #20104006}
+.tool{height:41px;font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,1fr) var(--rail);gap:24px;align-items:start}
+.card{background:white;border-radius:22px;box-shadow:var(--shadow);border:1px solid var(--line)}
+.sheet{padding:14px 20px 19px 12px;container-type:inline-size}
+.map{display:grid;grid-template-columns:.6fr repeat(15,1fr);grid-template-rows:.6fr repeat(15,1fr);aspect-ratio:1;gap:.45cqw;user-select:none}
+.axis{font-size:2cqw;display:grid;place-items:center;color:#807c90;font-weight:bold}
+.cell,.key{background:#eeedf3;border-radius:.9cqw;font-size:2.06cqw;font-weight:bold;color:#524969;position:relative;min-width:0}
+.cell{outline-offset:0!important;line-height:1;letter-spacing:-.04em}
+.cell:disabled{opacity:1}
+.tW{color:#8e2243;background:#ff92a7}
+.dW{color:#994818;background:#ffd09f}
+.tL{color:#19468c;background:#92bbff}
+.dL{color:#10665e;background:#a5e6db}
+.star svg{width:66%;height:66%;color:#9e4c1b}
+.cell.selected{box-shadow:0 0 0 .42cqw var(--purple);z-index:1}
+.letter{font-size:3.74cqw;background:#ffe3a2;color:#332746;box-shadow:inset 0 -.48cqw #e3b470;padding:0 .4cqw .38cqw 0}
+.letter.new{background:#7753e8;color:white;box-shadow:inset 0 -.48cqw #5133aa}
+.letter.bad{background:#bc3053;color:#fff;box-shadow:none}
+.letter em{font-size:1.55cqw;position:absolute;bottom:12%;right:9%;font-style:normal}
+.joker{font-style:italic;text-decoration:underline}
+.legend{margin:3.2cqw 0 0 4cqw;font-size:2.12cqw;color:#5f5a70}
+.legend>span{display:inline-flex;align-items:center;gap:.95cqw}
+.key{display:grid;place-items:center;height:4.7cqw;width:4.7cqw;font-size:1.95cqw}
+.wordFactor{display:flex;flex-direction:column;align-items:center;gap:.16cqw;line-height:1;pointer-events:none}
+.wordFactor small{font-size:1.55cqw;letter-spacing:.065em;padding-left:.065em}
+.key .wordFactor small{font-size:1.23cqw}
+aside{display:flex;flex-direction:column;gap:16px;min-width:0}
+.scores{padding:19px 16px 13px}
+.scores .top{padding:0 7px;margin-bottom:12px}
+.round{font-size:13px;color:#625b78;gap:6px;border-radius:20px;padding:5px 11px;background:#f3f2f8;font-weight:bold}
+.player{border-radius:14px;min-height:clamp(55px,7.1vh,68px);padding:5px 13px 5px 9px;gap:11px;border:1.5px solid transparent}
+.player.active{background:var(--lav);border-color:#bba5ff}
+.face{height:42px;width:42px;overflow:visible}
+.name{font-weight:bold;font-size:17px;letter-spacing:-.4px}
+.player strong{margin-left:auto;font-size:26px;letter-spacing:-1px}
+.active strong,.active .name{color:#5633bc}
+.player small{font-size:13px;color:#726987;margin-left:-6px}
+.clockPanel{background:#2c234b;position:relative;isolation:isolate;border-radius:22px;overflow:hidden;padding:22px 24px;color:white;--accent:#bcabff}
+.clock{justify-content:space-between;gap:8px}
+.decor{position:absolute;width:60%;height:150%;right:-9%;top:-39%;z-index:-1;opacity:.34}
+.who{font-size:15px;font-weight:bold;display:flex;align-items:center;gap:7px;color:#e3ddfb}
+.who svg{width:17px;height:17px}
+#time{font-size:clamp(52px,6.6vh,66px);font-weight:bold;letter-spacing:-2.5px;font-variant-numeric:tabular-nums;line-height:1.13}
+.clockBtn{background:#d7caff;color:#291b4e;min-width:113px;font-size:15px}
+.meter{height:6px;border-radius:9px;background:#ffffff30;margin-top:16px;overflow:hidden}
+#bar{background:var(--accent);height:100%;border-radius:9px}
+.urgent{--accent:#ffa698}
+.urgent :is(#time,.who){color:var(--accent)}
+.inputCard{padding:21px 22px 22px}
+.icon{width:34px;height:34px;flex-shrink:0;border-radius:9px;color:#635c78}
+.actions{gap:10px;margin-top:16px}
+.actions button{height:52px;font-size:16px}
+.primary{background:var(--purple);color:white;box-shadow:0 3px 0 #4828af;flex:1}
+.primary:disabled{background:#8266dc;box-shadow:0 3px 0 #694bc3}
+.quiet{min-width:78px}
+dialog{color:inherit;border:none;border-radius:22px;padding:24px;width:min(92vw,420px);box-shadow:0 18px 80px #23194133;max-height:85dvh}
+dialog::backdrop{background:#1b123861;backdrop-filter:blur(3px)}
+dialog p{margin:12px 0;line-height:1.5;color:#605871}
+dialog .top{margin-bottom:14px}
+.historyAction{width:100%;justify-content:start;padding:15px 8px;border-radius:10px}
+.historyAction svg{color:#6746d4}
+.log{padding:12px 0;border-bottom:1px solid var(--line);gap:9px;font-size:14px;overflow-wrap:anywhere}
+.log span{flex:1}
+.log small{display:block;color:var(--soft)}
+#events{overflow:auto;max-height:48dvh}
+dialog input{width:80px;text-align:right;font-size:16px;border:1px solid var(--line);border-radius:9px;padding:9px}
+.danger{color:#a72445}
+@media(hover:hover){
+.tool:hover,.quiet:hover,.historyAction:hover,.icon:hover{background:#f2effa}
+.primary:hover:not(:disabled){background:#5736ce}
+.clockBtn:hover{background:#e8e1ff}
+.cell:hover:not(:disabled){outline:2px solid #947ae0;z-index:2}
+}
+@media(min-width:861px) and (max-height:815px), (min-width:861px) and (max-width:1000px){
+aside{gap:12px}.scores{padding:12px}.scores .top{margin-bottom:6px}.clockPanel{padding:16px 21px}.meter{margin-top:11px}
+.inputCard{padding:16px 18px}.actions{margin-top:10px}.actions button{height:46px}
+.player{min-height:52px;padding-block:3px}.face{height:38px;width:38px}
+}
+@media(max-width:860px){
+.wrap{max-width:575px;width:95%;padding-bottom:12px}
+main{display:flex;flex-direction:column;gap:10px;align-items:stretch}
+aside{display:contents}
+header{height:60px}h1{font-size:23px;letter-spacing:-1px}.brand{gap:6px}
+.tool{height:36px;border-radius:11px}.tool span{display:none}
+.scores{order:-2;padding:4px;border-radius:16px;display:grid;grid-template-columns:repeat(3,1fr)}
+.scores .top{display:none}
+.player{display:grid;grid-template-columns:auto 1fr;grid-template-rows:1fr 1fr;column-gap:5px;row-gap:0;padding:4px 5px;min-height:54px;border-radius:12px;line-height:1.1}
+.face{grid-row:span 2;width:clamp(24px,8vw,40px);height:auto}
+.name{font-size:clamp(12px,3.55vw,16px)}.player strong{font-size:20px;margin:0}
+.player small{display:none}
+.clockPanel{order:-1;padding:10px 15px 9px;border-radius:16px}
+.clock>div{display:flex;align-items:center;flex-direction:row-reverse;gap:14px}
+#time{font-size:36px;letter-spacing:-1.5px}
+.who{font-size:14px}.who svg{display:none}
+.clockBtn{height:36px;min-width:92px;font-size:14px;padding:0 11px;border-radius:10px}.meter{margin-top:6px;height:4px}
+.sheet{padding:6px 10px 10px 5px;border-radius:16px}
+.legend{font-size:2.45cqw;margin-top:2cqw}
+.cell,.axis{font-size:2.32cqw}
+.letter{font-size:3.84cqw}
+.inputCard{border-radius:16px;padding:13px 15px 15px}
+h2{font-size:17px}
+.actions{margin-top:10px}.actions button{height:46px}
+}
+@media(max-width:365px){.player{padding-inline:2px;column-gap:2px}.clock>div{gap:8px}.clockPanel{padding-inline:10px}.who{font-size:12px}}
+@@extra.css@@
+@@phone.css@@</style>
+<body>
+<div class="wrap">
+<header>
+<div class="brand"><h1>Scrabble<span>Mate</span></h1></div>
+<nav id="toolbar">
+<button class="tool" id="undoBtn" title="Fortryd seneste tur" aria-label="Fortryd seneste tur" data-icon="undo"></button>
+<button class="tool" id="settings" title="Indstillinger" aria-label="Indstillinger" data-icon="settings"></button>
+<button class="tool" id="sound"></button>
+<button class="tool" id="historyBtn" title="Historik" aria-label="Historik" data-icon="history"><span>Historik</span></button>
+<button class="tool" id="finishBtn" data-icon="finish"></button>
+<button class="tool" id="newGameBtn" title="Nyt spil" aria-label="Nyt spil" data-icon="plus"></button>
+</nav>
+</header>
+<main>
+<div class="boardSpace" id="boardSpace">
+<section class="card sheet" id="boardWindow" aria-label="Registrér ord fra spillepladen">
+<div class="map" id="board" lang="da"></div>
+<button id="boardTotal" hidden title="Vis resultat straks" aria-label="Spring optællingen over"></button>
+<div id="reframe" hidden>
+ <div id="reframeView"></div>
+ <strong id="reframeStatus" role="status"></strong>
+ <span>Vi aflæser automatisk, når brættet er i ro.</span>
+</div>
+<div class="legend"></div>
+</section>
+</div>
+<aside>
+<section class="card scores"><div class="top"><h2>Stilling</h2><span class="round" id="round"></span></div><div id="players" style="display:contents"></div></section>
+<section class="clockPanel" id="clockPanel">
+<svg class="decor" viewBox="0 0 220 220" fill="none" stroke="#8873d2" stroke-width="1.5" aria-hidden="true" id="waves"></svg>
+<div class="clock"><div><div class="who" data-icon="timer"><span id="who"></span><span id="clockHint" class="phoneOnly"></span></div><div id="time" role="timer">01:30</div></div><button class="clockBtn" id="run"></button></div>
+<div class="meter"><div id="bar"></div></div>
+<button id="tally" hidden title="Vis resultat straks" aria-label="Spring optællingen over"><span id="tallyLabel"></span><strong id="tallyStep" hidden></strong><strong id="tallyValue"></strong></button>
+</section>
+<div id="lastPlay" class="phoneOnly" hidden></div>
+<section class="card inputCard">
+<div id="entryTop" class="phoneOnly"><div id="entryTitle"><small id="entryPlayer"></small><h2 id="entryHeading"></h2></div><strong id="entryScore" role="status"></strong><button class="icon" id="cancelEntry" data-icon="x"></button></div>
+<div class="row extras">
+ <button id="bag"></button>
+ <button class="icon" id="manual" data-icon="edit" aria-label="Indtast point manuelt" title="Indtast point manuelt"></button>
+ <button class="icon" id="clear" data-icon="x" aria-label="Ryd træk" title="Ryd træk" hidden></button>
+ <button id="challenge" hidden>Udfordr</button>
+</div>
+<div class="row" id="scanRow" hidden><button class="primary" data-icon="camera" id="startCam">Start kamera</button><button class="icon" data-icon="settings" id="camConfig" title="Kameravisning og foto" aria-label="Kameravisning og foto"></button></div>
+<div id="turnDetails">
+<div id="cameraReview" hidden>
+ <div class="reviewRow">
+  <strong id="proposal" role="status"></strong>
+  <button class="icon" id="editRead" data-icon="edit" title="Ret bogstaver" aria-label="Ret bogstaver"></button>
+  <button class="icon" id="clearRead" data-icon="erase" title="Ryd træk" aria-label="Ryd træk"></button>
+  <button class="icon" id="retryRead" data-icon="camera" aria-label="Aflæs igen" title="Aflæs igen"></button>
+  <button class="icon" id="cancelRead" data-icon="x" aria-label="Annuller aflæsning" title="Annuller aflæsning"></button>
+ </div>
+ <p class="note" id="doubt"></p>
+ <div class="scanEdit" id="editTiles"></div>
+ <div class="reviewTools" id="reviewTools">
+  <button id="rotateRead" data-icon="undo">Drej brættet</button>
+  <button id="restoreRead">Gendan aflæsning</button>
+  <button id="writeRead">Skriv selv</button>
+ </div>
+</div>
+</div>
+<div id="phoneTools" class="phoneOnly">
+ <button id="phoneDirection"></button>
+ <button id="phoneRotate" data-icon="rotate"></button>
+ <button id="phoneRetake" data-icon="camera"></button>
+ <button id="boardZoom"></button>
+ <button id="resetTiles" data-icon="clearTiles"></button>
+</div>
+<p id="entryTip" class="phoneOnly note" role="status"></p>
+<div id="phoneKeys" class="phoneOnly"></div>
+<input id="word" class="boardInput" maxlength="15" spellcheck="false" autocorrect="off" autocomplete="off" autocapitalize="characters" enterkeyhint="done" aria-label="Skriv på brættet" tabindex="-1">
+<div id="moveError" role="status"></div>
+<div class="actions turnActions"><button class="phoneOnly quiet" id="entryType"></button><button class="quiet" id="pass">Pas</button><button class="primary" id="next" aria-keyshortcuts="Enter">Afslut runde</button><button class="primary" id="scan" aria-keyshortcuts="Enter" hidden>Afslut Tur</button></div>
+</section>
+</aside>
+</main>
+</div>
+<div id="effects" aria-hidden="true"></div>
+<div id="turnNotice" role="status" hidden></div>
+<dialog id="modal" aria-labelledby="modalHeading"><div class="top"><h2 id="modalHeading"></h2><button class="icon" id="close" data-icon="x" aria-label="Luk"></button></div><div id="content"></div></dialog>
+<dialog id="cameraDialog" class="camera" aria-labelledby="cameraTitle">
+ <div class="top"><h2 id="cameraTitle"></h2><button class="icon" id="cameraClose" aria-label="Luk" data-icon="x"></button></div>
+ <div id="framing">
+  <div id="cameraView">
+   <video id="liveBoard" muted autoplay playsinline aria-label="Direkte kamerabillede af brættet"></video>
+   <svg id="captureGuide" aria-hidden="true" viewBox="0 0 100 100" fill="none" stroke="white" stroke-width="1.25" stroke-linecap="round">
+    <path d="M1 17V1H17 M83 1H99V17 M99 83V99H83 M17 99H1V83"/>
+    <path d="M47 50H53 M50 47V53" stroke-width=".6"/>
+   </svg>
+   <svg id="cameraOutline" aria-hidden="true" preserveAspectRatio="none"><path id="detectedGuides" vector-effect="non-scaling-stroke"/><polygon id="detectedOutline" vector-effect="non-scaling-stroke"/></svg>
+   <div id="cameraPlaceholder" data-icon="camera"></div>
+  </div>
+  <div id="frameStatus" role="status"></div>
+  <p id="cameraAdvice"></p>
+  <div class="actions">
+   <button id="camRetry" class="primary">Start kamera</button>
+   <button id="camNow" class="primary" data-icon="camera">Aflæs nu</button>
+   <button id="nativeShot" class="quiet" hidden></button>
+   <button id="pickImage" class="quiet">Vælg foto</button>
+   <button id="camHand" class="quiet">Skriv selv</button>
+  </div>
+  <input id="photoFile" type="file" accept="image/*" hidden>
+  <input id="nativeFile" type="file" accept="image/*" capture="environment" hidden>
+ </div>
+</dialog>
+<script type="text/plain" id="readerSource">@@worker@@</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const paths={
+rotate:'<path d="M22 11A10 10 0 0 0 5 5L2 8m0-6v6h6"/><path d="m6 15 6-6 7 7-6 6z"/>',
+zoomIn:'<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6M10 7v6"/>',
+zoomOut:'<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6"/>',
+clearTiles:'<path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
+settings:'<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+camera:'<path d="M3 6h4l2-3h6l2 3h4q1 0 1 1v12q0 1-1 1H3q-1 0-1-1V7q0-1 1-1z"/><circle cx="12" cy="13" r="4"/>',
+bag:'<path d="M9 7 6 2h12l-3 5q14 15-3 15T9 7M8 7h8"/>',
+history:'<path d="M3 11a9 9 0 1 1 2.4 7M3 5v6h6M12 7v5l3 2"/>',
+on:'<path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/>',
+off:'<path d="M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6"/>',
+timer:'<circle cx="12" cy="14" r="8"/><path d="M10 2h4M12 6V2M18 8l2-2M12 14l3-4"/>',
+play:'<path d="M6 4l13 8-13 8z" fill="currentColor"/>',pause:'<path stroke-width="4" d="M8 5v14m8-14v14"/>',
+x:'<path d="M6 6l12 12M6 18 18 6"/>',right:'<path d="M4 12h16m-7-7 7 7-7 7"/>',down:'<path d="M12 4v16m-7-7 7 7 7-7"/>',
+erase:'<path d="M9 5h12v14H9l-7-7zM12 9l6 6m0-6-6 6"/>',
+edit:'<path d="M4 16 17 3l4 4-13 13-5 1zM14 6l4 4"/>',
+star:'<path d="m12 2 3.1 6.4 7 1-5 4.9 1.2 7-6.3-3.4-6.3 3.4 1.2-7-5-4.9 7-1z" fill="currentColor" stroke="none"/>',
+undo:'<path d="M4 10h10a6 6 0 0 1 0 12M9 5l-5 5 5 5"/>',
+board:'<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 3v18M3 12h18"/>',
+finish:'<path d="M5 22V3q4-2 7 0t8 0v11q-5 2-8 0t-7 0"/>',
+plus:'<path d="M12 4v16M4 12h16"/>'};
+const icon=k=>'<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">'+paths[k]+'</svg>';
+document.querySelectorAll('[data-icon]').forEach(e=>e.insertAdjacentHTML('afterbegin',icon(e.dataset.icon)));
+$('waves').innerHTML=Array.from({length:14},(_,i)=>'<path transform="translate('+i*5+' '+i*3+')" d="M10 -20 C180 90 -45 110 190 210"/>').join('');
+const faces=[
+'<path fill="#ad90ff" d="M24 7C30-3 40 4 37 13C49 11 50 25 41 27C51 36 39 45 32 39C31 51 17 49 16 39C6 46-2 34 7 27C-4 22 2 10 11 13C8 3 19-2 24 7Z"/><path d="M18 20v3m11-3v3m-10 5q5 6 10-1"/>',
+'<path fill="#ffc650" d="M24 1 29 8 37 4 38 13 47 14 42 23 48 30 39 33 39 43 29 40 24 48 18 41 9 44 9 35 0 31 6 24 1 15 10 14 11 5 19 9Z"/><path d="M10 19h28M13 20q4 12 10 0m3 0q5 12 10 0" fill="#30223f"/><path d="M20 30q4 3 8-1"/>',
+'<path fill="#69d6b7" d="M4 21C4 10 11 3 24 3S44 11 44 21V39Q42 47 35 42Q30 38 25 43Q20 48 14 42Q10 39 7 43Q2 46 3 38Z"/><path d="m14 21 5 1-4 3m15-5v4m-10 5q5 5 10 0"/>'
+].map(s=>'<svg class="face" viewBox="0 0 48 48" aria-hidden="true"><g fill="none" stroke="#2a203b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'+s.replace('<path fill','<path stroke="none" fill')+'</g></svg>');
+faces.push('<svg class="face" viewBox="0 0 48 48" aria-hidden="true"><rect width="41" height="41" x="3" y="4" rx="14" fill="#ff91aa" transform="rotate(-9 24 24)"/><path d="m13 23q3-7 6-1m8-1q3-7 6-1m-15 9q6 8 13-2z" stroke="#291d47" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>');
+let names=@@players@@;
+const letters='ABCDEFGHIJKLMNO';
+let locale='da';
+const english=()=>locale!=='da',L=(da,en)=>english()?en:da;
+const forcedBlank=c=>!english()&&c==='Q';
+const danishValues={},englishValues={};
+for(const [v,chars] of Object.entries({1:'AENR',2:'DLOST',3:'BFGIKMUV',4:'HJPYÆØÅ',8:'CWXZ'}))for(const c of chars)danishValues[c]=+v;
+for(const [v,chars] of Object.entries({1:'AEILNORSTU',2:'DG',3:'BCMP',4:'FHVWY',5:'K',8:'JX',10:'QZ'}))for(const c of chars)englishValues[c]=+v;
+const wordFactor=n=>'<span class="wordFactor">'+n+'×<small>ORD</small></span>';
+const danishLabels={tW:wordFactor(3),dW:wordFactor(2),tL:'3B',dL:'2B','':''};
+const englishLabels={tW:'TW',dW:'DW',tL:'TL',dL:'DL','':''};
+let values=danishValues,labels=danishLabels;
+function setLocale(lang){
+ locale=['en-GB','en-US'].includes(lang)?lang:'da';
+ values=L(danishValues,englishValues);
+ labels=L(danishLabels,englishLabels);
+}
+const bonuses=Array(225).fill('');
+for(const [type,coords] of Object.entries({
+tW:[[0,0],[0,7]],dW:[[1,1],[2,2],[3,3],[4,4],[7,7]],tL:[[1,5],[5,5]],dL:[[0,3],[2,6],[3,7],[6,6]]
+}))for(const [r,c] of coords)for(const [x,y] of [[r,c],[c,r]])for(const i of [x,14-x])for(const j of [y,14-y])bonuses[i*15+j]=type;
+const pos=i=>letters[i%15]+(1+Math.floor(i/15)), step=(i,d)=>i+d<0||i+d>=225||(Math.abs(d)===1&&Math.floor(i/15)!==Math.floor((i+d)/15))?-1:i+d;
+function score(board,start,dir,word,blank){
+ const added={},tiles=[],words=[],fail=msg=>({added,tiles,words,error:msg});
+ if(start<0||start>224)return fail(L('Angiv et felt fra A1 til O15.','Enter a square from A1 to O15.'));
+ if(!word)return fail('');
+ if(!L(/^[A-ZÆØÅ]+$/,/^[A-Z]+$/).test(word))return fail(L('Brug kun bogstaver fra A til Å.','Use letters A to Z only.'));
+ let i=start,linked=false;
+ for(let k=0;k<word.length;k++){
+  if(i<0)return fail(L('Ordet går ud over kanten. Vælg et andet startfelt.','Word runs off the board. Choose another starting square.'));
+  const c=word[k],old=board[i];
+  if(old&&old.c!==c)return {...fail(L('På ','Square ')+pos(i)+L(' står der allerede ',' already contains ')+old.c+L('. Skriv hele ordet.','. Enter the entire word.')),bad:i};
+  if(old)linked=true;
+  else{
+   added[i]={c,v:blank.includes(k)||forcedBlank(c)?0:values[c]};
+   if([1,-1,15,-15].some(d=>board[step(i,d)]))linked=true;
+  }
+  tiles.push({i,k,old:!!old,...(old||added[i])});i=step(i,dir);
+ }
+ const fresh=Object.keys(added).map(Number);
+ if(!fresh.length)return fail(L('Tilføj mindst én ny brik.','Add at least one new tile.'));
+ if(fresh.length>7)return fail(L('Du kan højst lægge syv nye brikker.','You can play at most seven new tiles.'));
+ if([...Object.values(board),...Object.values(added)].filter(t=>t.v===0).length>2)return fail(L('Der er kun to blanke brikker.','There are only two blanks.'));
+ if(!Object.keys(board).length){if(!added[112])return fail(L('Det første ord skal dække stjernen på H8.','The opening word must cover the star at H8.'))}
+ else if(!linked)return fail(L('Ordet skal hænge sammen med de andre ord.','Connect your word to the existing tiles.'));
+ const at=i=>added[i]||board[i];
+ const steps=[];
+ function count(p,d){
+  while(at(step(p,-d)))p=step(p,-d);
+  const line=[];
+  while(at(p)){line.push(p);p=step(p,d)}
+  if(line.length<2)return;
+  const name=line.map(i=>at(i).c).join('');
+  let points=0;
+  // Each increment is both part of the score and a frame of its explanation.
+  function award(kind,i,amount,factor){
+   points+=amount;steps.push({kind,i,amount,factor,name,line});
+  }
+  for(const i of line){
+   const tile=at(i),b=added[i]&&bonuses[i];
+   award('letter',i,tile.v);
+   if(b==='dL'||b==='tL'){
+    const factor=b==='dL'?2:3;
+    award('letterBonus',i,tile.v*(factor-1),factor);
+   }
+  }
+  for(const i of line){
+   const b=added[i]&&bonuses[i];
+   if(b!=='dW'&&b!=='tW')continue;
+   const before=points;
+   for(let factor=2;factor<=(b==='dW'?2:3);factor++)award('wordBonus',i,before,factor);
+  }
+  words.push({name,points});
+ }
+ count(fresh[0],dir);
+ for(const p of fresh)count(p,dir===1?15:1);
+ if(!words.length)return fail(L('Et ord skal have mindst to bogstaver.','A word needs at least two letters.'));
+ const bonus=fresh.length===7?50:0;
+ if(bonus)steps.push({kind:'bingo',amount:bonus,line:fresh,i:fresh[0]});
+ return {added,tiles,words,bonus,steps,points:steps.reduce((n,event)=>n+event.amount,0)};
+}
+@@timing.js@@function enableAudio(){
+ if(!s.sound)return;
+ try{ctx??=new (window.AudioContext||window.webkitAudioContext)();if(ctx.state==='suspended')ctx.resume().catch(()=>{})}catch{}
+}
+document.addEventListener('pointerdown',enableAudio,{once:true});
+function alertTime(){
+ if(!s.sound||!ctx)return;
+ try{for(const t of [0,.28,.56]){
+  const o=ctx.createOscillator(),g=ctx.createGain(),now=ctx.currentTime+t;
+  o.frequency.value=880;o.connect(g);g.connect(ctx.destination);
+  g.gain.setValueAtTime(.001,now);g.gain.linearRampToValueAtTime(.16,now+.01);g.gain.exponentialRampToValueAtTime(.001,now+.22);
+  o.start(now);o.stop(now+.23);
+ }}catch{}
+}
+function tick(){
+ const ms=left(),sec=Math.ceil(ms/1000);
+ if(!ms&&s.end){s.end=0;s.left=0;save();alertTime()}
+ const title=s.final?L('Spillet er slut','Game over'):!ms?L('Tiden er gået','Time is up'):player()+L((/[sxz]$/i.test(player())?'’':'s')+' tur','’s turn');
+ if($('who').textContent!==title)$('who').textContent=title;
+ const stamp=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+ if($('time').textContent!==stamp)$('time').textContent=stamp;
+ $('bar').style.width=Math.min(100,ms/duration*100)+'%';
+ $('clockPanel').classList.toggle('urgent',ms<=10000&&!s.final);
+ const label=s.final?L('Resultat','Results'):s.end?'Pause':!ms?L('Nyt ur','Reset timer'):ms===duration?L('Start ur','Start'):L('Fortsæt','Resume');
+ const hint=s.final||s.end?'':!ms?L('Tryk for nyt ur','Tap to reset'):ms===duration?L('Tryk for at starte','Tap to start'):L('Tryk for at fortsætte','Tap to resume');
+ if($('clockHint').textContent!==hint)$('clockHint').textContent=hint;
+ if($('run').title!==label){
+  $('run').title=label;$('run').setAttribute('aria-label',label);
+  $('run').innerHTML=icon(s.final?'finish':s.end?'pause':'play')+'<span>'+label+'</span>';
+ }
+}
+function pause(){s.left=left();s.end=0;save();tick()}
+$('run').onclick=event=>{
+ if(event?.detail)$('run').blur();
+ if(s.final)return result();
+ if(reviewing()||counting)return;
+ enableAudio();if(s.end)return pause();
+ s.end=Date.now()+(s.left||duration);save();tick();
+};
+function soundButton(){
+ $('sound').innerHTML=icon(s.sound?'on':'off');
+ $('sound').title=s.sound?L('Slå lyd fra','Mute sounds'):L('Slå lyd til','Enable sounds');
+ $('sound').setAttribute('aria-label',$('sound').title);
+}
+$('sound').onclick=()=>{s.sound=!s.sound;enableAudio();soundButton();save()};
+const cells=[];
+for(let r=-1;r<15;r++)for(let c=-1;c<15;c++){
+ const axis=r<0||c<0,e=document.createElement(axis?'div':'button');
+ if(axis){e.className='axis';e.textContent=c<0?(r<0?'':r+1):letters[c]}
+ else{
+  const i=r*15+c;cells.push(e);
+  e.onclick=event=>touchEntry()?touchSquare(i):placeCursor(i,!!event?.target?.closest?.('.cursorArrow'));
+  e.onkeydown=event=>{
+   const d={ArrowLeft:-1,ArrowRight:1,ArrowUp:-15,ArrowDown:15}[event.key];
+   if(d){event.preventDefault();cells[step(i,d)]?.focus()}
+  };
+ }
+ $('board').append(e);
+}
+@@language.js@@
+@@placement.js@@
+function refresh(){
+ board={};totals=[0,0,0];
+ totals=names.map(()=>0);let floor=0;
+ s.turns.forEach((t,i)=>{if(!t.challenge?.won){totals[i%names.length]+=t.points;Object.assign(board,t.added);if(t.challenge)totals[t.challenge.by]-=10}
+ const item=estimate(board,s.cfg);floor=Math.max(floor,item.seconds)});
+ stats=estimate(board,s.cfg);duration=1000*Math.max(floor,stats.seconds);
+ $('bag').innerHTML=icon('bag')+(stats.unsure?L('ca. ','about '):'')+stats.bag+L(' i posen',' in bag');
+ $('bag').title=L('Se tid og brikker','View time and tiles');
+ $('challenge').hidden=!canChallenge();
+ $('players').parentElement.style.setProperty('--count',names.length);
+ $('players').parentElement.classList.toggle('four',names.length===4);
+ $('settings').disabled=!!s.final;
+ $('finishBtn').title=s.final?L('Slutstilling','Final scores'):L('Afslut spillet','Finish game');
+ $('finishBtn').setAttribute('aria-label',$('finishBtn').title);
+ $('undoBtn').disabled=!s.turns.length&&!s.final;
+ $('undoBtn').title=s.final?L('Åbn spillet igen','Reopen game'):L('Fortryd seneste tur','Undo last turn');
+ $('undoBtn').setAttribute('aria-label',$('undoBtn').title);
+ if(s.final)totals=totals.map((v,i)=>v+s.final[i]);
+ $('round').textContent=s.final?L('Slutstilling','Final scores'):L('Runde ','Round ')+(1+Math.floor(s.turns.length/names.length));
+ $('players').innerHTML=names.map((n,i)=>'<div class="player '+((s.final?totals[i]===Math.max(...totals):i===turn())?'active':'')+'">'+faces[i]+'<span class="name" title="'+esc(n)+'">'+esc(n)+'</span><strong>'+totals[i]+'</strong><small>pt.</small></div>').join('');
+ $('next').innerHTML=L('Afslut runde ','End turn ')+icon('right');
+ word.disabled=$('manual').disabled=!!s.final;
+ soundButton();update();tick();
+}
+function update(){
+ const raw=word.value.trim().toUpperCase();
+ draft=manual?{tiles:[],added:{},words:[],points:/^[+-]?\d{1,4}$/.test(raw)?Number(raw):undefined,
+  error:raw?L('Skriv et helt tal på højst fire cifre.','Enter a whole number up to four digits.'):''}:touchEntry()?touchScore():score(board,selected,dir,raw,blank);
+ const valid=Number.isFinite(draft.points);
+ const camera=cameraLayout();
+ renderCameraTurn(valid);
+ if(!touchEntry()&&raw.includes('?')&&!manual)showUnknownTiles(raw);
+ $('clear').hidden=camera||!raw||!!s.final;
+ $('manual').hidden=camera||!!s.final;
+ $('manual').innerHTML=icon(manual?'board':'edit');
+ $('manual').title=manual?L('Tilbage til brættet','Back to board'):L('Indtast point manuelt','Enter points');
+ $('manual').setAttribute('aria-label',$('manual').title);
+ $('next').disabled=!!s.final;
+ $('moveError').textContent=!camera&&raw&&!valid?draft.error:'';
+ renderPhone(valid);
+ if(phone()&&!touchEntry())return;
+ const touch=touchEntry()?review.touch:null;
+ const cursor=touch?touch.cursor:boardCursor(),direction=touch?.direction||dir;
+ cells.forEach((el,i)=>{
+  const pending=review?.conflicts?.[i]||draft.added[i];
+  const b=bonuses[i],tile=pending||board[i],sel=i===cursor;
+  el.disabled=!!s.final||phase==='reading'||!!(review?.conflicts&&!pending);
+  el.tabIndex=sel||pending||i===112?0:-1;
+  const css='cell '+(tile?'letter'+(pending?' new':'')+(tile.v===0?' joker':''):b+(i===112?' star':''))+(sel?' selected':'')+(draft.bad===i?' bad':'');
+  const data=(tile?esc(tile.c)+'<em>'+(tile.v??'')+'</em>':i===112?icon('star'):labels[b])+
+   (sel?'<span class="cursorArrow" title="'+L('Skift retning · Mellemrum','Change direction · Space')+'">'+icon(direction===1?'right':'down')+'</span>':'');
+  if(el.className!==css)el.className=css;
+  if(el.dataset.content!==data){el.innerHTML=data;el.dataset.content=data}
+  el.title=pos(i)+' · '+(tile?tile.c+(tile.v==null?'':' '+tile.v+L(' point',' pts')):({dL:L('Dobbelt bogstav','Double letter'),tL:L('Tredobbelt bogstav','Triple letter'),dW:L('Dobbelt ord','Double word'),tW:L('Tredobbelt ord','Triple word'),'':L('Vælg startfelt','Choose a starting square')})[b]);
+  if(i===draft.bad)el.title+=L(' · Tryk for at rette bogstavet',' · Tap to correct');
+  else if(review?.conflicts&&pending)el.title+=L(' · Tryk for at udelade',' · Tap to omit');
+  else if(pending)el.title+=tile.c==='?'?L(' · Skriv bogstavet',' · Enter the letter'):forcedBlank(tile.c)?L(' · Altid blank',' · Always blank'):L(' · Tryk for at ',' · Tap to ')+(tile.v?L('markere som blank','mark as blank'):L('fjerne blankmarkering','remove blank mark'));
+  else if(sel)el.title+=L(' · Tryk igen for at skifte retning',' · Tap again to change direction');
+  el.setAttribute('aria-label',el.title+(pending?L(' · Ikke bekræftet',' · Unconfirmed'):'')+(sel?(direction===1?L(' · Vandret',' · Across'):L(' · Lodret',' · Down')):''));
+ });
+}
+@@tally.js@@
+function commit(pass){
+ if(counting||s.final||phase==='reading'||(!pass&&(!Number.isFinite(draft.points)||review?.conflicts)))return;
+ const announce=cameraLayout()||phone();
+ if(review)leaveReview(false);
+ enableAudio();
+ const t=pass?{points:0,added:{},label:'Pas'}:{points:draft.points,added:draft.added,label:manual?'Manuelt':draft.words.map(w=>w.name).join(' + ')+(draft.bonus?' (+50)':'')};
+ t.words=pass?[]:draft.words.map(w=>w.name);t.before=left();t.input=pass?null:{selected,dir,blank,manual,raw:word.value};
+ const who=turn(),steps=pass?[]:draft.steps||[];
+ // Persist once, before the first animation frame. A reload cannot duplicate
+ // the play and the next player never pays for the time spent counting.
+ s.turns.push(t);s.end=0;
+ s.left=Math.max(duration,estimate({...board,...t.added},s.cfg).seconds*1000);
+ save();word.blur();
+ playTally(who,steps,()=>{
+  resetDraft();refresh();s.left=duration;s.end=Date.now()+duration;
+  save();tick();
+  if(announce)announcePlayer();
+  if(matchMedia('(max-width:860px)').matches)window.scrollTo(0,0);
+ });
+}
+function promptForMove(button,message){
+ message.textContent=draft.error||(manual?L('Indtast point.','Enter points.'):phone()?L('Indtast ord.','Enter a word.'):L('Indtast ord direkte på brættet.','Enter a word on the board first.'));
+ word.focus({preventScroll:!phone()});
+ if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+  button.animate?.([0,-7,6,-5,3,-2,0].map(x=>({transform:'translateX('+x+'px)'})),{duration:340});
+}
+$('next').onclick=()=>{
+ if(counting)return;
+ if(s.final)return result();
+ if(phone()&&!review)return writeMove();
+ if(Number.isFinite(draft.points))return commit(false);
+ promptForMove($('next'),$('moveError'));
+};
+$('pass').onclick=event=>{
+ if(cameraLayout()&&event?.detail>1)return;
+ $('pass').blur();
+ if(review||word.value.trim())confirmBox(L('Meld pas?','Pass this turn?'),L('Din indtastning bliver slettet, og turen går videre med 0 point.','Your entry will be discarded and this turn will score zero.'),L('Meld pas','Pass'),()=>commit(true));
+ else commit(true);
+};
+const modal=$('modal'),content=$('content');
+document.addEventListener('keydown',e=>{
+ if(e.key!=='Enter'||e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey)return;
+ if(s.final||modal.open||cameraDialog.open)return;
+ if(e.repeat||counting||phase==='reading'){e.preventDefault();return}
+ // Leave keyboard navigation of other controls alone, including grid cells.
+ const control=e.target.closest?.('button,input,select,textarea,a');
+ if(control&&control!==word&&control!==$('scan')&&control!==$('next'))return;
+ e.preventDefault();
+ $(cameraLayout()?'scan':'next').click();
+});
+function show(title,html){
+ $('modalHeading').textContent=title;content.innerHTML=html;
+ modal.className='';modal.lang=locale;$('close').setAttribute('aria-label',L('Luk','Close'));modal.scrollTop=0;if(!modal.open)modal.showModal();
+}
+$('close').onclick=()=>modal.close();
+function confirmBox(title,body,ok,fn){
+ show(title,'<p>'+body+'</p><div class="actions"><button class="quiet" id="cancel">'+L('Annuller','Cancel')+'</button><button class="primary" id="ok">'+ok+'</button></div>');
+ $('cancel').onclick=()=>modal.close();$('ok').onclick=()=>{modal.close();fn()};
+}
+function undo(){
+ if(counting)return;
+ if(!s.turns.length&&!s.final)return;
+ if(s.final){s.final=null;save();refresh();resumeCamera();return}
+ if(reviewing())leaveReview(false);
+ hideTurnNotice();
+ const t=s.turns.pop();
+ s.end=0;s.left=t.before;resetDraft();
+ if(t.input){const a=t.input;selected=a.selected;dir=a.dir;changeMode(a.manual);blank=a.blank;word.value=a.raw;chosen=true;caret=a.raw.length}
+ if((cameraLayout()||phone())&&t.input)beginReview(true);
+ save();refresh();
+}
+@@ui.js@@function finish(){
+ if(s.final)return result();
+ pause();
+ show(L('Afslut spillet','Finish game'),'<p>'+L('Uret er sat på pause. Indtast evt. justeringer for resterende brikker med plus eller minus. Kun registrerede ture tæller.','Timer paused. Enter positive or negative adjustments for leftover tiles. Only confirmed turns count.')+'</p><form id="adjust">'+names.map((n,i)=>'<label class="log">'+faces[i]+'<span>'+esc(n)+' · '+totals[i]+' pt.</span><input id="p'+i+'" type="number" step="1" min="-999" max="999" value="0" required></label>').join('')+'<div class="actions"><button class="primary">'+L('Vis slutstilling','Show results')+'</button></div></form>');
+ $('adjust').onsubmit=e=>{e.preventDefault();if(reviewing())leaveReview(false);stopCam();s.final=names.map((n,i)=>Number($('p'+i).value));resetDraft();save();refresh();result(true)};
+}
+$('finishBtn').onclick=finish;
+$('newGameBtn').onclick=newGame;
+@@vision.js@@
+function canvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
+@@camera.js@@
+@@touch.js@@
+@@phone.js@@
+applyLanguage();refresh();if(!restored)setup(true);else resumeCamera();setInterval(tick,120);document.addEventListener('visibilitychange',tick);
+</script>
+</body></html>

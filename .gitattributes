@@ -1,0 +1,4 @@
+*.bin binary
+*.gz binary
+*.woff binary
+/index.html text eol=lf linguist-generated=true
