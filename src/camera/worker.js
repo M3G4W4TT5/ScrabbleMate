@@ -47,7 +47,7 @@ function alignReading({views,best},previous){
  }
  return selected;
 }
-// The optional offline lookup is restricted to *new physical blanks*.
+// The optional offline lookup is restricted to proposed new blanks.
 // No ordinary letter can be corrected by word frequency.
 let dictionary;
 async function wordData(){
@@ -60,21 +60,20 @@ async function wordData(){
  const counts=new Map((await lines('@@da-frequency@@')).map(line=>line.split(/\s+/)));
  return {words,counts};
 }
+async function getDictionary(){
+ try{return await (dictionary??=wordData())}catch{return null}
+}
 async function inferBlanks(view,previous){
  const pending=view.blanks.filter(i=>!previous[i]),guesses={};
  if(!pending.length||pending.length>2)return guesses;
  const cells={...view.cells,...previous},lines=[];
  for(const p of pending)for(const d of [1,15]){
-  const line=[p];
-  let i=p;
-  while((d===15||i%15)&&cells[i-d])line.unshift(i-=d);
-  i=p;
-  while((d===15||i%15<14)&&cells[i+d])line.push(i+=d);
+  const line=lineThrough(cells,p,d);
   if(line.length>1&&!lines.some(a=>a[0]===line[0]&&a[1]===line[1]))lines.push(line);
  }
  if(!lines.length)return guesses;
- let data;
- try{data=await (dictionary??=wordData())}catch{return guesses}
+ const data=await getDictionary();
+ if(!data)return guesses;
  const groups=lines.some(line=>pending.every(p=>line.includes(p)))?[pending]:pending.map(p=>[p]);
  for(const group of groups){
   const across=lines.filter(line=>group.some(p=>line.includes(p)));
@@ -96,23 +95,46 @@ async function inferBlanks(view,previous){
  }
  return guesses;
 }
-async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[]){
+async function readPosition(frame,fit,previous,english,usedBlanks,geometry){
+ const reading=readFaces(frame,fit,english,geometry,previous);
+ const selected=alignReading(reading,previous);
+ const view=reading.views[selected];
+ const guesses=english?{}:await inferBlanks(view,previous);
+ if(!english){
+  const letter=await bridgeBlank(view,previous,usedBlanks);
+  if(letter)guesses[view.inferred]=letter;
+ }
+ return {...reading,selected,guesses};
+}
+async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0){
  const start=performance.now(),tracked=trackedGrid(frame,lock);
  const fit=tracked||locate(frame,english),grid=describeGrid(frame,fit);
  if(grid.ready)grid.calibration=calibration(frame,fit);
  grid.tracked=!!tracked;
  grid.gridMs=Math.round(performance.now()-start);
  if(!previous||!grid.detected||(!grid.ready&&!allowCrop))return grid;
- const steady=companions.filter(other=>stablePair(frame,other,fit.m));
+ const steady=companions.slice(-2).reverse().filter(other=>stablePair(frame,other,fit.m));
  if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
- const reading=readFaces(frame,fit,english,steady,previous);
- const selected=alignReading(reading,previous);
- const guesses=english?{}:await inferBlanks(reading.views[selected],previous);
- return {...grid,...reading,selected,guesses,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
+ let reading;
+ if(steady.length){
+  // All stable frames use the same physical grid. Only the transform is
+  // shared. Read letters and blanks from each frame's own pixels.
+  const geometry={coeff:surfaceFit(frame,fit.m),plane:facePlane(fit.m)};
+  reading=await compareMoves([frame,...steady],(sample,index)=>{
+   if(sample!==frame){
+    sample.gray=luminance(sample);
+    sample.inverted=false; // footprint() needs the original brightness
+   }
+   // Spend the full template search on the deciding frame when the two
+   // newest readings could not establish a complete move.
+   return readPosition(sample,fit,previous,english,usedBlanks,{...geometry,full:index===2});
+  },previous,english,usedBlanks);
+ }else reading=await readPosition(frame,fit,previous,english,usedBlanks);
+ return {...grid,...reading,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks}})=>{
  try{
-  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions);
+  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks);
   self.postMessage({id,result},result.preview?[result.preview.buffer]:[]);
  }catch{
   self.postMessage({id,error:true});

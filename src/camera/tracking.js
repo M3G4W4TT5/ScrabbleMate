@@ -58,15 +58,44 @@ function stablePair(a,b,m){
  return true;
 }
 
-// Pool the same projected samples, then run the expensive template bank
-// once. Three frames suppress a transient outlier with the median.
-function combineFrames(preview,companions,m,coeff,plane){
- const dst=preview.data;
- const a=raster(companions[0],m,coeff,plane).data;
- if(companions.length===1){
-  for(let i=0;i<dst.length;i++)dst[i]=(dst[i]+a[i])*.5;
-  return;
+// With a fixed previous board these placements determine every main
+// word, cross word and score. A blank and a printed letter are distinct.
+// The empty string is a vote for no play. An incomplete read gets no vote.
+function moveKey({views,selected,guesses},previous,english,usedBlanks=0){
+ const {cells,blanks}=views[selected];
+ const fresh=Object.keys(cells).map(Number).filter(p=>!previous[p]);
+ if(!fresh.length)return '';
+ if(!oneTurn(fresh,previous))return null;
+ const parts=[];
+ for(const p of fresh){
+  const c=guesses[p]||cells[p];
+  if(c==='?')return null;
+  const blank=blanks.includes(p)||(!english&&c==='Q');
+  if(blank&&++usedBlanks>2)return null;
+  parts.push(p+c+(blank?'*':''));
  }
- const b=raster(companions[1],m,coeff,plane).data;
- for(let i=0;i<dst.length;i++)dst[i]=clip(dst[i],Math.min(a[i],b[i]),Math.max(a[i],b[i]));
+ return parts.join(',');
+}
+
+// Newest first. Two matching frames are decisive in a three-frame burst.
+// Return the complete original reading, including its alternate rotations
+// for editing. Per-square voting could invent a move no frame ever saw.
+async function compareMoves(frames,read,previous,english,usedBlanks){
+ const votes=new Map();
+ let latest,compared=0;
+ for(const frame of frames){
+  const result=await read(frame,compared);
+  latest??=result;
+  compared++;
+  const key=moveKey(result,previous,english,usedBlanks);
+  if(key===null)continue;
+  const match=votes.get(key);
+  if(match)return {...match,compared,consensus:key?'move':'unchanged'};
+  votes.set(key,result);
+ }
+ // Keep the existing editable review for unresolved blanks or irregular
+ // shapes. Those cannot be scored until resolved. Conflicting complete
+ // moves need a fresh burst, with no carry-over votes.
+ if(!votes.size)return {...latest,compared,consensus:'incomplete'};
+ return {ready:false,reason:'disagreement',compared,consensus:'split'};
 }

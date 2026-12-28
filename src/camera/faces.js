@@ -20,11 +20,12 @@ function normalise(a){
  const avg=mean(a),norm=Math.sqrt(a.reduce((s,v)=>s+(v-avg)**2,0));
  return a.map(v=>(v-avg)/norm);
 }
+const faceAngles=[0,-9,9,-18,18];
 function makeBank(){
  const masks=Float32Array.from(atob('@@masks@@'),ch=>ch.charCodeAt(0));
  return range(ABC.length,i=>range(3,j=>{
   const start=(i*3+j)*1024,raw=masks.slice(start,start+1024);
-  const variants=[1,.9].map(height=>[0,-9,9].map(angle=>{
+  const variants=[1,.9].map(height=>faceAngles.map(angle=>{
    const a=angle*Math.PI/180,s=Math.sin(a),c=Math.cos(a);
    return normalise(raw.map((_,i)=>{
     const x=i%32-15.5,y=(Math.floor(i/32)-15.5)/height;
@@ -74,11 +75,23 @@ function matcher(a,n,size,cost){
   return {score,x:bx,y:by};
  };
 }
-function coarse(ink,english){
+function coarse(ink,english,burst=false){
  const small=half(ink,64);
  return range(4,k=>{
   const match=matcher(rotatePixels(small,32,k),32,16,.09);
-  return (english?bank.slice(0,26):bank).map((row,j)=>{
+  const alphabet=english?bank.slice(0,26):bank;
+  // During a burst, locate every letter at the middle size first.
+  // Check neighbouring sizes at that location before fine matching.
+  if(burst){
+   const ranked=alphabet.map((row,j)=>({...match(row[1].small),j})).sort((a,b)=>b.score-a.score);
+   return ranked.slice(0,9).map(first=>{
+    const {x,y,j}=first;
+    const best=[first,match(bank[j][0].small,x,y,2),match(bank[j][2].small,x,y,2)]
+     .sort((a,b)=>b.score-a.score)[0];
+    return {...best,j};
+   }).sort((a,b)=>b.score-a.score);
+  }
+  return alphabet.map((row,j)=>{
    const best=row.map(t=>match(t.small)).sort((a,b)=>b.score-a.score)[0];
    return {...best,j};
   }).sort((a,b)=>b.score-a.score);
@@ -89,7 +102,7 @@ function refineLetters(ink,k,ranked){
  return ranked.slice(0,5).map(({j,x,y})=>{
   const scores=[0,1].map(h=>{
    let top=-1;
-   for(const t of bank[j])for(const mask of t.variants[h])
+   for(const t of bank[j])for(const mask of t.variants[h].slice(0,3))
     top=Math.max(top,match(mask,2*x,2*y,4).score);
    return top;
   });
@@ -180,7 +193,7 @@ function tileInfo(gray,data,p){
  return {p,pixels,level,contrast,low,flat,edge,brightEdge,chroma:color.map(v=>v/(mean(color)+12)),peak:0};
 }
 function neighbours(tiles,p){
- return [p-15,p+15,p-1,p+1].filter(j=>tiles[j]&&Math.abs(j%15-p%15)<=1).map(j=>tiles[j]);
+ return adjacent(p).map(j=>tiles[j]).filter(Boolean);
 }
 function detectBlanks(tiles,footprint){
  const anchors=tiles.filter(t=>t.peak>.87),printed=tiles.filter(t=>t.peak>.85);
@@ -188,6 +201,7 @@ function detectBlanks(tiles,footprint){
  const anchor=anchors.length?median(anchors.map(t=>t.level)):tiles[112].level;
  const stock=range(3,j=>median(printed.map(t=>t.chroma[j]))),possible=[];
  for(const t of tiles){
+  if(t.unseen)continue;
   const {p,level,peak,edge}=t;
   const near=anchors.filter(a=>Math.abs(p%15-a.p%15)<=2&&Math.abs(Math.floor(p/15)-Math.floor(a.p/15))<=2);
   const reference=(sum(near.map(a=>a.level))+2*anchor)/(near.length+2),ratio=level/reference;
@@ -231,14 +245,14 @@ function confirmedCells(tiles,previous){
  }).length);
  const k=matches.indexOf(Math.max(...matches));
  if(matches[k]<Math.max(...matches.filter((_,i)=>i!==k))+2)return;
- return tiles.map(t=>previous[rotateCell(t.p,k)]);
+ return {k,cells:tiles.map(t=>previous[rotateCell(t.p,k)])};
 }
 function connected(tiles,accept,confirmed){
- const present=t=>confirmed?.[t.p]||accept(t);
+ const present=t=>confirmed?.cells[t.p]||accept(t);
  if(!present(tiles[112]))return [];
  const queue=[112],seen=new Set(queue);
- for(const p of queue)for(const j of [p-15,p+15,p-1,p+1]){
-  if(tiles[j]&&Math.abs(j%15-p%15)<=1&&!seen.has(j)&&present(tiles[j])){
+ for(const p of queue)for(const j of adjacent(p)){
+  if(!seen.has(j)&&present(tiles[j])){
    seen.add(j);queue.push(j);
   }
  }
@@ -261,14 +275,14 @@ function shadowLink(tiles,t,k,english){
 
 // A blown-out face can break connectivity even if the next letter is
 // legible. Cross at most one featureless square in a straight line. The
-// missing face is never emitted as a tile, guessed as a blank or scored.
+// image pass records the gap separately for the board-level check.
 function acrossGlare(tiles,placed,k,english,footprint){
  const recovered=[];
  for(const anchor of placed){
   if(anchor.blank||anchor.recovered)continue;
   for(const d of [-1,1,-15,15]){
    const middle=tiles[anchor.p+d],end=tiles[anchor.p+2*d];
-   if(!end||Math.abs(end.p%15-anchor.p%15)>2||end.accept!==undefined||end.shadow)continue;
+   if(!end||Math.abs(end.p%15-anchor.p%15)>2||end.accept!==undefined||end.guided||end.shadow)continue;
    if(!middle.flat||middle.blank||middle.peak>=.68||printed[middle.p])continue;
    if(middle.level<250||middle.low<.95*middle.level||middle.edge<.85*middle.level)continue;
    if(!(end.ranks?.[k][0].score>.84)||footprint(middle.p)<.9*middle.level)continue;
@@ -278,32 +292,52 @@ function acrossGlare(tiles,placed,k,english,footprint){
    end.accept=false;
    if(end.ranks[k][0].score<.82||ABC[end.ranks[k][0].j]!==guess.letter)continue;
    end.recovered=true;
+   end.gap=middle.p;
    recovered.push(end);
   }
  }
  return recovered;
 }
 
-function readFaces(frame,{m},english=false,companions=[],previous){
+// In a burst, follow potential connections from H8 and the saved board
+// before spending time matching the whole template bank. Include all
+// possible orientations, faint faces, blank candidates and glare bridges.
+function scanReachable(tiles,previous,inspect){
+ const anchors=new Set([112]);
+ for(const p of Object.keys(previous))for(let k=0;k<4;k++)anchors.add(rotateCell(+p,k));
+ const queue=new Set(anchors);
+ for(const p of queue){
+  const t=tiles[p];
+  inspect(t);
+  if(anchors.has(p)||t.peak>=.55||t.flat||t.edge<.60*t.level)
+   for(const i of adjacent(p))queue.add(i);
+ }
+ for(const t of tiles)if(!queue.has(t.p))t.unseen=true;
+}
+
+function readFaces(frame,{m},english=false,geometry,previous={}){
  bank??=makeBank();
- const coeff=surfaceFit(frame,m),plane=facePlane(m),preview=raster(frame,m,coeff,plane);
- if(companions.length)combineFrames(preview,companions,m,coeff,plane);
+ const coeff=geometry?.coeff??surfaceFit(frame,m),plane=geometry?.plane??facePlane(m);
+ const quick=geometry&&!geometry.full;
+ const preview=raster(frame,m,coeff,plane);
  const gray=luminance(preview),tiles=range(225,p=>tileInfo(gray,preview.data,p));
  let local;
- for(const t of tiles){
+ function inspect(t){
   const clipped=t.level>=250;
   const good=!clipped&&t.level>clip(tiles[112].level*.54,38,85)&&t.contrast>Math.max(16,t.level*.27);
   // A clipped face loses the thinner parts of the print. Look for
   // weaker strokes only when even the darkest rim is bright.
   const minContrast=clipped&&t.edge>=.75*t.level ? .14 : .22;
   t.faint=!good&&t.level>70&&t.level-t.low>t.level*minContrast;
-  if(!good&&!t.faint)continue;
+  if(!good&&!t.faint)return;
   t.ink=t.faint?patch(local??=localInk(gray),t.p):t.pixels.map(v=>Math.max(0,t.level-v));
   // Compress local ink intensity so a few dark strokes don't dominate.
   if(clipped)t.ink=t.ink.map(Math.sqrt);
-  t.ranks=coarse(t.ink,english);
+  t.ranks=coarse(t.ink,english,quick);
   t.peak=Math.max(...t.ranks.map(r=>r[0].score));
  }
+ if(quick)scanReachable(tiles,previous,inspect);
+ else tiles.forEach(inspect);
  const footprint=p=>{
   const x=p%15+.5,y=Math.floor(p/15)+.5,b=basis(x,y);
   const u=x+dot(coeff[0],b),v=y+dot(coeff[1],b);
@@ -317,8 +351,10 @@ function readFaces(frame,{m},english=false,companions=[],previous){
  const confirmed=confirmedCells(tiles,previous);
  const seeds=connected(tiles,t=>t.blank||(!t.shadow&&t.peak>.78),confirmed);
  const support=range(4,k=>sum(seeds.map(t=>t.blank?0:Math.max(0,t.ranks[k][0].score-.80))));
- const order=[0,1,2,3].sort((a,b)=>support[b]-support[a]),best=order[0];
- const ambiguous=(support[best]-support[order[1]])/Math.max(1,seeds.length)<.02;
+ const order=[0,1,2,3].sort((a,b)=>support[b]-support[a]);
+ let best=confirmed?.k??order[0];
+ const margin=(support[best]-support[order[1]])/Math.max(1,seeds.length);
+ const ambiguous=!confirmed&&margin<.02;
  for(const t of tiles)if(shadowLink(tiles,t,best,english))t.link=true;
  const eligible=(t,limit)=>t.blank||t.link||(!t.shadow&&t.ranks?.[best][0].score>limit);
  for(const t of connected(tiles,t=>eligible(t,.68),confirmed)){
@@ -338,12 +374,16 @@ function readFaces(frame,{m},english=false,companions=[],previous){
   t.recovered=a.score>=.78&&a.score-b.score>=.04&&neighbours(tiles,t.p).filter(v=>v.accept).length>=2;
  }
  const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered,confirmed):[];
+ if(confirmed||!previous||!Object.keys(previous).length)
+  best=readTurn(tiles,placed,confirmed,best,margin<.04,english);
  placed.push(...acrossGlare(tiles,placed,best,english,footprint));
  const views=range(4,k=>{
-  const cells={},blanks=[],uncertain=[];
+  const cells={},blanks=[],uncertain=[],bridges=[];
   for(const t of placed){
    const p=rotateCell(t.p,k);
+   if(t.gap!==undefined&&k===best)bridges.push({gap:rotateCell(t.gap,k),end:p});
    if(t.blank){cells[p]='?';blanks.push(p);continue}
+   if(t.guided&&k===best){cells[p]=t.guided;uncertain.push(p);continue}
    const [first,second]=t.ranks[k];
    let c=first.score>=.68?ABC[first.j]:'?',doubt=t.recovered||first.score<.8||first.score-second.score<.04;
    // Consult the raw strokes for close matches. Keep the existing
@@ -353,14 +393,16 @@ function readFaces(frame,{m},english=false,companions=[],previous){
    else if(k===best&&doubt&&'BEHI'.includes(c))c=checkStrokes(t,k,c);
    if(!english&&c==='A'){
     const signal=ringContrast(gray,t.p,k,t.level);
-    // On a clipped face the rim of the tile can resemble the ring.
-    const clippedA=t.level>=250&&guess?.letter==='A'&&guess.probability>=.9;
-    if(signal>=(clippedA?22:16))c='Å';
+    // On a shifted or tilted tile the rim can resemble the ring. A
+    // clear template and classifier agreement outweigh this edge cue.
+    const plain=guess?.letter==='A'&&guess.probability>=.9;
+    const clear=plain&&first.score>.9&&first.score-second.score>.06;
+    if(!clear&&signal>=(plain&&t.level>=250?22:16))c='Å';
     if(signal===null||signal>=10)doubt=true;
    }
    cells[p]=c;if(doubt)uncertain.push(p);
   }
-  return {cells,blanks,uncertain};
+  return {cells,blanks,uncertain,bridges};
  });
  return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous};
 }

@@ -49,7 +49,8 @@ function processFrame(media,previous,companions=[]){
  const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
  return new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
-  reader.postMessage({id,frame,previous,lock,companions,english:english(),allowCrop:media!==video},
+  const usedBlanks=previous?Object.values(board).filter(t=>t.v===0).length:0;
+  reader.postMessage({id,frame,previous,lock,companions,usedBlanks,english:english(),allowCrop:media!==video},
    [frame,...companions].map(f=>f.data.buffer));
  });
 }
@@ -57,6 +58,7 @@ async function readBurst(previous,token){
  // Span several actual camera frames without depending on the refresh rate.
  // Keep the last frame as the reference so an early hand can drop out.
  const frameNumber=()=>video.getVideoPlaybackQuality?.().totalVideoFrames||video.currentTime;
+ let retriedSplit=false;
  for(let attempt=0;attempt<3;attempt++){
   const companions=[];
   let last=-1;
@@ -73,7 +75,9 @@ async function readBurst(previous,token){
   if(last===frameNumber())companions.pop();
   if(!companions.length)continue;
   const result=await processFrame(video,previous,companions);
-  if(result.reason!=='motion'||attempt===2||token!==camEpoch)return result;
+  if(token!==camEpoch||attempt===2)return result;
+  if(result.reason==='disagreement'&&!retriedSplit){retriedSplit=true;continue}
+  if(result.reason!=='motion')return result;
  }
  throw Error('stale camera');
 }
@@ -325,6 +329,7 @@ async function readPhoto(media){
   if(phone())releaseStream();
   const result=await task;
   if(token!==camEpoch||phase!=='reading')return;
+  if(result.reason==='disagreement')return retryMove(L('Kameraet aflæste forskellige træk.','The camera read different moves.'));
   if(phone()&&!result.ready)return retryMove(L('Vis hele brættet, og tag et nyt foto.','Fit all four corners in the picture and take another photo.'));
   if(media===video&&!result.ready)return recoverBoard(result);
   if(!result.detected)return retryMove(L('Gitteret blev ikke fundet. Prøv et andet foto.','Grid not found. Try another photo.'));
@@ -388,6 +393,7 @@ function chooseReading(){
  for(const i of omitted)delete cells[i];
  // A blank suggestion depends on the entire original reading.
  const guesses=rotation===result.selected&&!omitted.size?result.guesses:{};
+ if(view.inferred!==undefined&&!guesses[view.inferred])delete cells[view.inferred];
  const move=proposedMove({...view,cells},board,guesses);
  const fresh=Object.keys(cells).map(Number).filter(i=>!board[i]);
  const hints=[];

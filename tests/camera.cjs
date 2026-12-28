@@ -8,7 +8,8 @@ const source=html.match(/<script type="text\/plain" id="readerSource">([\s\S]+?)
 const worker=new Function('self',source+`
 return {analyseFrame,stablePair,checkStrokes,rotatePixels,detectBlanks,
  confirmedCells,connected,ABC,premium,classifyGlyph,readGlyph,acrossGlare,shadowLink,
- coarse,init:()=>bank??=makeBank()}`)({});
+ coarse,readFaces,luminance,sample,rotateCell,oneTurn,bridgeBlank,lineThrough,moveKey,compareMoves,
+ init:()=>bank??=makeBank()}`)({});
 
 function board({rim=false,extraRow=false,offset=0,background=36,hand=false,faded=false}={}){
  const width=576,height=576,data=new Uint8ClampedArray(width*height*4);
@@ -78,7 +79,64 @@ test('one disturbed frame is dropped without discarding a steady pair',async()=>
  const result=await worker.analyseFrame(a,{},false,false,lock,[hand,b]);
  assert.equal(result.ready,true);
  assert.equal(result.samples,2);
+ assert.equal(result.compared,2);
+ assert.equal(result.consensus,'unchanged');
  assert.deepEqual(result.views[result.selected].cells,{});
+});
+
+function reading(cells,blanks=[],guesses={}){
+ return {selected:0,views:[{cells,blanks}],guesses};
+}
+const compare=(reads,previous={},english=false,used=0)=>
+ worker.compareMoves(reads,x=>x,previous,english,used);
+
+test('a vote uses every new position, assigned letter and zero-point flag',async()=>{
+ const previous={112:'L',111:'U',126:'N'};
+ const blank=reading({112:'E',127:'?',142:'V'},[127],{127:'I'});
+ const printed=reading({127:'I',142:'V'});
+ const agreed=reading({111:'U',127:'?',142:'V'},[127],{127:'I'});
+ const split=await compare([blank,printed],previous);
+ assert.equal(split.reason,'disagreement');
+ assert.equal(split.views,undefined);
+ const majority=await compare([printed,blank,agreed],previous);
+ assert.equal(majority.consensus,'move');
+ assert.equal(majority.compared,3);
+ assert.equal(majority.views,blank.views);
+ assert.deepEqual(majority.guesses,{127:'I'});
+ assert.equal(worker.moveKey(blank,previous,false,2),null);
+ assert.equal(worker.moveKey(reading({127:'Q'}),previous,false,2),null);
+ assert.ok(worker.moveKey(reading({127:'Q'}),previous,true,2));
+ assert.equal(worker.moveKey(reading({127:'?'}),previous,false,0),null);
+ assert.equal(worker.moveKey(reading({113:'E',127:'I'}),previous,false,0),null);
+});
+
+test('one frame cannot extend, shorten, move or invent a play',async()=>{
+ const word=reading({112:'M',127:'E',142:'N'});
+ for(const outlier of [reading({112:'M',127:'E',142:'N',157:'S'}),
+  reading({112:'M',127:'E'}),reading({97:'M',112:'E',127:'N'}),reading({})]){
+  const result=await compare([outlier,word,word]);
+  assert.equal(result.consensus,'move');
+  assert.equal(result.views,word.views);
+ }
+ const unchanged=await compare([word,reading({}),reading({})]);
+ assert.equal(unchanged.consensus,'unchanged');
+ const early=await worker.compareMoves([word,word,null],r=>{
+  assert.ok(r,'no need to read a third frame after two agree');return r;
+ },{},false,0);
+ assert.equal(early.compared,2);
+});
+
+test('three different readings cannot manufacture MEN by per-letter majority',async()=>{
+ const result=await compare([reading({112:'M',127:'E',142:'D'}),
+  reading({112:'M',127:'A',142:'N'}),reading({112:'T',127:'E',142:'N'})]);
+ assert.equal(result.ready,false);
+ assert.equal(result.reason,'disagreement');
+ assert.equal(result.compared,3);
+ assert.equal(result.views,undefined);
+ const unresolved=reading({112:'M',127:'?',142:'N'},[127]);
+ const editable=await compare([unresolved,unresolved,unresolved]);
+ assert.equal(editable.consensus,'incomplete');
+ assert.equal(editable.views,unresolved.views);
 });
 
 test('a washed-out confirmed tile connects new letters only after orientation is known',()=>{
@@ -189,6 +247,7 @@ test('a saturated gap can reveal a letter without creating a blank or crossing a
  assert.deepEqual(letters.map(t=>t.p),[142]);
  assert.equal(worker.ABC[letters[0].ranks[0][0].j],'V');
  assert.ok(letters[0].recovered);
+ assert.equal(letters[0].gap,127);
  assert.ok(!gap.blank);
 });
 
@@ -202,4 +261,130 @@ test('shadow recovery needs two opposing neighbours and independent agreement',(
  assert.equal(worker.shadowLink(tiles,dark,0,false),true);
  dark.pixels.fill(120);
  assert.equal(worker.shadowLink(tiles,dark,0,false),false);
+});
+
+test('a repair must cover the centre or touch the saved board in a single turn',()=>{
+ assert.ok(worker.oneTurn([111,112,113],{}));
+ assert.ok(!worker.oneTurn([111,113],{}));
+ assert.ok(!worker.oneTurn([96,97],{}));
+ assert.ok(worker.oneTurn([111,113],{112:'A'}));
+ assert.ok(worker.oneTurn([96,97],{112:'A'}));
+ assert.ok(!worker.oneTurn([111,127],{112:'A'}));
+ assert.ok(!worker.oneTurn([111,114],{112:'A'}));
+ assert.ok(!worker.oneTurn([110,111,112,113,114,115,116,117],{}));
+ assert.ok(!worker.oneTurn([120],{119:'A'}));
+ assert.deepEqual(worker.lineThrough({119:'A',121:'B'},120,1),[120,121]);
+});
+
+function washedFace(){
+ // An isolated V below BYL, with an N beside the missing square.
+ return {cells:{82:'B',97:'Y',111:'U',112:'L',126:'N',142:'V'},
+  bridges:[{gap:127,end:142}],blanks:[]};
+}
+test('an isolated letter and two uniquely agreeing Danish words suggest a physical blank',async()=>{
+ const previous={111:'U',112:'L',126:'N'};
+ const view=washedFace();
+ view.cells[112]='E'; // the saved L is authoritative
+ assert.equal(await worker.bridgeBlank(view,previous,1),'I');
+ assert.equal(view.cells[127],'?');
+ assert.equal(view.inferred,127);
+ assert.deepEqual(view.blanks,[127]);
+ assert.deepEqual(previous,{111:'U',112:'L',126:'N'});
+});
+
+test('a gap cannot be filled on word frequency, geometry or glare alone',async()=>{
+ const refuse=async(edit,previous={},used=0)=>{
+  const view=washedFace();edit(view);
+  const before=structuredClone(view);
+  assert.equal(await worker.bridgeBlank(view,previous,used),undefined);
+  assert.deepEqual(view,before);
+ };
+ await refuse(v=>v.bridges=[]);
+ await refuse(v=>v.bridges.push({gap:113,end:114}));
+ await refuse(v=>delete v.cells[126]); // just one word
+ await refuse(v=>{delete v.cells[82];delete v.cells[97];v.cells[112]='F';v.cells[142]='T'}); // FIT or FUT
+ await refuse(v=>v.cells[126]='?');
+ await refuse(v=>v.cells[127]='A');
+ await refuse(v=>v.cells[141]='O'); // a second route already connects V
+ await refuse(v=>v.cells[113]='S',{111:'U',112:'L',126:'N'}); // two axes
+ await refuse(()=>{},{127:'I'});
+ await refuse(()=>{},{142:'V'});
+ await refuse(()=>{}, {},2);
+});
+
+// Draw a scene in board space, with a different offset and local rotation
+// for each tile. No photos, camera, third-party renderer or word list needed.
+function crookedFrame(items,turn=0){
+ const width=768,data=new Uint8ClampedArray(width*width*4);
+ for(let y=0;y<width;y++)for(let x=0;x<width;x++){
+  const i=4*(y*width+x);
+  data[i]=data[i+1]=data[i+2]=(x+25)%48<2||(y+25)%48<2?185:63;
+  data[i+3]=255;
+ }
+ for(const [index,letter,dx,dy,degrees,size=1] of items){
+  const p=worker.rotateCell(index,turn);
+  let u=dx,v=dy;
+  for(let i=0;i<turn;i++)[u,v]=[v,-u];
+  const cx=48+p%15*48+u,cy=48+Math.floor(p/15)*48+v;
+  const angle=(degrees-90*turn)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+  const start=(3*worker.ABC.indexOf(letter)+size)*1024,mask=masks.subarray(start,start+1024);
+  for(let y=-29;y<29;y++)for(let x=-29;x<29;x++){
+   const a=(x+.5)*c+(y+.5)*s,b=(y+.5)*c-(x+.5)*s;
+   if(Math.max(Math.abs(a),Math.abs(b))>=20)continue;
+   const ink=Math.abs(a-14)<1.4&&b>9&&b<15?145:worker.sample(mask,32,32,15.5+a,15.5+b);
+   const i=4*((cy+y)*width+cx+x);
+   data[i]=data[i+1]=data[i+2]=230-.72*ink;
+  }
+ }
+ const frame={data,width,height:width};
+ frame.gray=worker.luminance(frame);
+ return frame;
+}
+function crookedRead(items,previous={},turn=0){
+ const frame=crookedFrame(items,turn);
+ const m=[48,0,23.5,0,48,23.5,0,0,1];
+ const reading=worker.readFaces(frame,{m},false,undefined,previous);
+ return reading.views[reading.best]?.cells;
+}
+
+test('the worker reads separate camera pixels and resolves an EL / EL / BI burst',async()=>{
+ const previous={112:'S',127:'A',142:'N',157:'D',158:'A',173:'N'};
+ const tiles=Object.entries(previous).map(([p,c])=>[Number(p),c,0,0,0]);
+ function shot(a,b,tilt){
+  const frame=crookedFrame([...tiles,[174,a,0,0,tilt],[189,b,0,0,-tilt]]);
+  for(const [x,y] of worker.premium){
+   const cx=Math.round(24+x*48),cy=Math.round(24+y*48);
+   for(let j=cy-18;j<cy+18;j++)for(let i=cx-18;i<cx+18;i++)
+    frame.data.set([210,42,38,255],4*(j*frame.width+i));
+  }
+  return frame;
+ }
+ const first=shot('E','L',2),second=shot('E','L',-1),last=shot('B','I',0);
+ const lock={m:[48,0,23.5,0,48,23.5,0,0,1],path:'bright',confidence:1,width:768,height:768};
+ const single=await worker.analyseFrame(last,previous,false,false,lock);
+ const cells=r=>r.views[r.selected].cells;
+ assert.ok(single.ready);
+ assert.deepEqual(cells(single),{...previous,174:'B',189:'I'});
+ const burst=await worker.analyseFrame(last,previous,false,false,single.calibration,[first,second]);
+ assert.equal(burst.compared,3);
+ assert.equal(burst.consensus,'move');
+ assert.deepEqual(cells(burst),{...previous,174:'E',189:'L'});
+});
+
+test('a tilted H8 still anchors an off-centre opening in every orientation',()=>{
+ const items=[[112,'M',-14,0,-17,1],[127,'E',-12,0,17,2],[142,'N',-14,0,-17,0]];
+ for(let k=0;k<4;k++)assert.deepEqual(crookedRead(items,{},k),{112:'M',127:'E',142:'N'});
+});
+test('orientation uses the whole word and tilted A does not acquire a ring',()=>{
+ assert.deepEqual(crookedRead([[110,'B',1,-1,-2,2],[111,'R',-1,-3,-12,0],[112,'O',1,-3,-11,0]]),
+  {110:'B',111:'R',112:'O'});
+ assert.deepEqual(crookedRead([[110,'V',1,9,0,2],[111,'A',0,11,-7,2],[112,'N',-2,9,-11],[113,'D',1,10,13]]),
+  {110:'V',111:'A',112:'N',113:'D'});
+ assert.deepEqual(crookedRead([[112,'N',2,1,-6],[113,'Å',-1,4,7]]),{112:'N',113:'Å'});
+});
+test('a previous word anchors a tilted crossing even with a hidden centre tile',()=>{
+ const saved={82:'B',97:'Y',112:'L',127:'I',142:'V'};
+ const cells=crookedRead([[82,'B',0,0,0],[97,'Y',0,0,0],[127,'I',0,0,0],[142,'V',0,0,0],
+  [113,'U',0,-12,-17],[114,'N',0,-12,17,2],[115,'T',0,-14,-17,0]],saved,1);
+ assert.deepEqual({...cells,...saved},{...saved,113:'U',114:'N',115:'T'});
 });
