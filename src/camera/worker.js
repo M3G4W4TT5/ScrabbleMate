@@ -1,4 +1,4 @@
-// The worker owns just one source frame at a time. No storage or network.
+// Each request owns its frames until the read finishes. No storage or network.
 function describeGrid(frame,result){
  const {width,height}=frame,{m,values,support,counts,path,confidence,votes}=result;
  if(!m)return {detected:false,ready:false,confidence:0,reason:result.reason};
@@ -98,18 +98,23 @@ async function inferBlanks(view,previous){
  }
  return guesses;
 }
-async function analyseFrame(frame,previous,allowCrop=false,english=false){
- const start=performance.now(),fit=locate(frame,english),grid=describeGrid(frame,fit);
+async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[]){
+ const start=performance.now(),tracked=trackedGrid(frame,lock);
+ const fit=tracked||locate(frame,english),grid=describeGrid(frame,fit);
+ if(grid.ready)grid.calibration=calibration(frame,fit);
+ grid.tracked=!!tracked;
  grid.gridMs=Math.round(performance.now()-start);
  if(!previous||!grid.detected||(!grid.ready&&!allowCrop))return grid;
- const reading=readFaces(frame,fit,english);
+ const steady=companions.filter(other=>stablePair(frame,other,fit.m));
+ if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
+ const reading=readFaces(frame,fit,english,steady,previous);
  const selected=alignReading(reading,previous);
  const guesses=english?{}:await inferBlanks(reading.views[selected],previous);
- return {...grid,...reading,selected,guesses,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
+ return {...grid,...reading,selected,guesses,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions}})=>{
  try{
-  const result=await analyseFrame(frame,previous,allowCrop,english);
+  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions);
   self.postMessage({id,result},result.preview?[result.preview.buffer]:[]);
  }catch{
   self.postMessage({id,error:true});

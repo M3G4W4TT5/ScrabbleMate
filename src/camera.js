@@ -5,7 +5,7 @@ let reader=null,jobNumber=0,monitorTimer=0,phase='off',runningBefore=false;
 let lastFrameTime=-1,stalledSince=0;
 const liveStream=()=>stream?.active&&stream.getVideoTracks().some(t=>t.readyState==='live');
 const jobs=new Map();
-let previousCorners=null,review=null;
+let previousCorners=null,review=null,boardLock=null;
 const reviewing=()=>phase==='reading'||phase==='review';
 const cameraLayout=()=>s.cfg.mode==='camera'&&(phone()||!s.cfg.cameraOff||reviewing());
 // A symmetric board can be returned with any starting corner. Compare
@@ -25,7 +25,16 @@ function releaseReader(){
  for(const job of jobs.values())job.reject();
  jobs.clear();
 }
-function processFrame(media,previous){
+function captureFrame(media){
+ const w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
+ if(!w||!h)throw Error('frame');
+ const scale=Math.min(1,2200/Math.max(w,h)),image=canvas(Math.round(w*scale),Math.round(h*scale));
+ const context=image.getContext('2d',{willReadFrequently:true});
+ context.drawImage(media,0,0,image.width,image.height);
+ return context.getImageData(0,0,image.width,image.height);
+}
+function processFrame(media,previous,companions=[]){
+ const frame=captureFrame(media);
  if(!reader){
   const url=URL.createObjectURL(new Blob([$('readerSource').textContent],{type:'text/javascript'}));
   try{reader=new Worker(url)}finally{URL.revokeObjectURL(url)}
@@ -37,16 +46,36 @@ function processFrame(media,previous){
   const worker=reader;
   worker.onerror=worker.onmessageerror=()=>{if(reader===worker)releaseReader()};
  }
- const w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
- if(!w||!h)throw Error('frame');
- const scale=Math.min(1,2200/Math.max(w,h)),image=canvas(Math.round(w*scale),Math.round(h*scale));
- const context=image.getContext('2d',{willReadFrequently:true});
- context.drawImage(media,0,0,image.width,image.height);
- const frame=context.getImageData(0,0,image.width,image.height),id=++jobNumber;
+ const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
  return new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
-  reader.postMessage({id,frame,previous,english:english(),allowCrop:media!==video},[frame.data.buffer]);
+  reader.postMessage({id,frame,previous,lock,companions,english:english(),allowCrop:media!==video},
+   [frame,...companions].map(f=>f.data.buffer));
  });
+}
+async function readBurst(previous,token){
+ // Span several actual camera frames without depending on the refresh rate.
+ // Keep the last frame as the reference so an early hand can drop out.
+ const frameNumber=()=>video.getVideoPlaybackQuality?.().totalVideoFrames||video.currentTime;
+ for(let attempt=0;attempt<3;attempt++){
+  const companions=[];
+  let last=-1;
+  for(let i=0;i<5;i++){
+   if(token!==camEpoch||!liveStream()||video.paused)throw Error('stale camera');
+   if(video.readyState>=2&&frameNumber()!==last){
+    if(companions.length===2)break;
+    last=frameNumber();
+    companions.push(captureFrame(video));
+   }
+   await new Promise(resolve=>setTimeout(resolve,90));
+  }
+  if(token!==camEpoch||!liveStream()||video.paused||video.readyState<2)throw Error('stale camera');
+  if(last===frameNumber())companions.pop();
+  if(!companions.length)continue;
+  const result=await processFrame(video,previous,companions);
+  if(result.reason!=='motion'||attempt===2||token!==camEpoch)return result;
+ }
+ throw Error('stale camera');
 }
 // Framing, a scan, and the ensuing review share a single clock pause.
 function holdCameraClock(){
@@ -65,6 +94,7 @@ function closeCamera(){
  releaseCameraClock(true);
 }
 function releaseStream(){
+ boardLock=null;
  const old=stream;stream=null;
  old?.getTracks().forEach(t=>t.stop());
  video.srcObject=null;
@@ -162,6 +192,7 @@ window.addEventListener('pageshow',e=>{if(e.persisted)resumeCamera()});
 // Reuse the live picture and its detected outline only while a failed
 // scan is being realigned. The clock stays held until the move is settled.
 function recoverBoard(result){
+ boardLock=result.reason==='motion'?result.calibration:null;
  beginReview(false);
  review.retry=review.recovering=true;
  previousCorners=null;lastFrameTime=-1;stalledSince=0;
@@ -188,7 +219,8 @@ function scheduleMonitor(delay=320){
 function showGuideResult(result){
  const outline=$('cameraOutline');
  if(review?.recovering){
-  review.message=result.ready?L('Brættet er fundet.','Board found.'):L('Brættet er ude af syne.','Board out of view.');
+  review.message=result.ready?L('Brættet er fundet.','Board found.'):
+   result.reason==='motion'?L('Aflæser …','Reading…'):L('Brættet er ude af syne.','Board out of view.');
   $('proposal').textContent=review.message;
  }
  outline.style.display=result.detected?'block':'none';
@@ -206,7 +238,7 @@ function showGuideResult(result){
  outline.classList.toggle('found',!!result.ready);
  if(result.ready)frameStatus(L('Brættet er i billedet. Hold det stille …','Board in view. Hold still…'),'ok');
  else if(result.reason==='cropped')frameStatus(L('Flyt kameraet lidt længere væk.','Move the camera back a little.'),'warn');
- else frameStatus(L('Vis hele gitteret, og undgå hænder og genskin.','Show all four corners. Avoid hands and glare.'),'warn');
+ else frameStatus(L('Leder efter hele brættet …','Looking for the board…'));
 }
 async function monitorBoard(){
  const token=camEpoch,started=phase;
@@ -227,6 +259,7 @@ async function monitorBoard(){
   if(document.hidden||modal.open||counting){previousCorners=null;scheduleMonitor();return}
   showGuideResult(result);
   if(observeBoard(result)){
+   if(!phone())boardLock=result.calibration;
    if(phase==='setup')return closeCamera();
    if(review?.recovering)return readPhoto(video);
    frameStatus(phone()?L('Klar til foto','Ready to take a photo'):L('Hele brættet er i billedet.','The whole board is in view.'),'ok');
@@ -287,13 +320,15 @@ async function readPhoto(media){
   const previous=Object.fromEntries(Object.entries(board).map(([p,t])=>[p,t.c]));
   // processFrame copies the pixels before returning its promise. A phone
   // needs no live camera while the worker reads the captured image.
-  const task=processFrame(media,previous);
+  const desktop=media===video&&!phone();
+  const task=desktop?readBurst(previous,token):processFrame(media,previous);
   if(phone())releaseStream();
   const result=await task;
   if(token!==camEpoch||phase!=='reading')return;
   if(phone()&&!result.ready)return retryMove(L('Vis hele brættet, og tag et nyt foto.','Fit all four corners in the picture and take another photo.'));
   if(media===video&&!result.ready)return recoverBoard(result);
   if(!result.detected)return retryMove(L('Gitteret blev ikke fundet. Prøv et andet foto.','Grid not found. Try another photo.'));
+  if(desktop)boardLock=result.calibration;
   reviewPhoto(result);
  }catch{
   if(phone()&&token===camEpoch)releaseStream();
@@ -324,10 +359,10 @@ function proposedMove(view,previous,guesses){
  return choices.sort((a,b)=>b.coords.length-a.coords.length)[0]||
   {error:L('De nye brikker danner ikke ét sammenhængende træk.','The new tiles do not form one connected move.')};
 }
-function reviewPhoto({selected,views,guesses,ready,ambiguous,glare}){
+function reviewPhoto({selected,views,guesses,ready,ambiguous}){
  beginReview(false);
  // Keep just the letter readings and warnings, without the camera pixels.
- review.result={selected,views,guesses,ready,ambiguous,glare};
+ review.result={selected,views,guesses,ready,ambiguous};
  review.rotation=selected;review.omitted=new Set();
  chooseReading();
 }
@@ -359,7 +394,6 @@ function chooseReading(){
  if(!result.ready)hints.push(L('En del af brættet er ikke synlig på fotoet.','Part of the board is outside the picture.'));
  if(Object.keys(board).some(i=>board[i].v&&view.cells[i]!==board[i].c))
   hints.push(L('Tidligere brikker er bevaret, selv om nogle ikke kunne genkendes.','Previously confirmed tiles were kept where the photo was unclear.'));
- if(result.glare)hints.push(L('Genskin. Tjek, at alle nye brikker er med.','Glare detected. Check for missing tiles.'));
  if(result.ambiguous)hints.push(L('Tjek læseretningen.','Check the reading direction.'));
  if(omitted.size)hints.push(L('Udeladt: ','Omitted · ')+[...omitted].map(pos).join(', ')+'.');
  const doubtful=view.uncertain.filter(i=>!board[i]&&!omitted.has(i));

@@ -93,8 +93,42 @@ function refineLetters(ink,k,ranked){
     top=Math.max(top,match(mask,2*x,2*y,4).score);
    return top;
   });
-  return {j,score:mean(scores)};
+  return {j,score:mean(scores),x:2*x,y:2*y};
  }).sort((a,b)=>b.score-a.score);
+}
+// When a template match is close, check the actual strokes before the
+// contrast compression used for overexposed faces. Coordinates here are
+// relative to the 32-pixel glyph window, after compensating for rotation.
+function checkStrokes(tile,k,letter){
+ const choices=tile.ranks[k];
+ const other=letter==='I'?'L':letter==='B'?'E':'B';
+ const alternative=choices.find(r=>ABC[r.j]===other);
+ if(!alternative||choices[0].score-alternative.score>=.04)return letter;
+ const {x,y}=other==='B'?alternative:choices[0];
+ const pixels=rotatePixels(tile.pixels,64,k);
+ const ink=(i,j)=>Math.max(0,tile.level-pixels[(y+j)*64+x+i]);
+ const profile=range(32,i=>mean(range(15,j=>ink(i,j+8))));
+ if(letter==='I'){
+  // A faint foot attached to the stem distinguishes L from I. Measure
+  // close to the stem to avoid the little score printed on the right.
+  const peak=Math.max(...profile.slice(4,25)),stem=profile.indexOf(peak,4);
+  if(peak<=0||stem>21)return letter;
+  const foot=range(28,j=>mean(range(5,i=>ink(stem+6+i,j))));
+  if(Math.max(...foot.slice(16))>.15*peak&&Math.max(...foot.slice(0,12))<.08*peak)return 'L';
+ }else{
+  // B has a second upright. Look for its two enclosed spaces before
+  // promoting it over an E or H, even when both stems are clear.
+  const left=Math.max(...profile.slice(4,16)),right=Math.max(...profile.slice(18,27));
+  const middle=mean(profile.slice(14,18));
+  if(letter==='B'&&right<left*.60&&right<=middle)return 'E';
+  if(other==='B'&&right>left*.65&&middle<Math.min(left,right)*.65){
+   const centre=range(30,j=>mean(range(6,i=>ink(13+i,j))));
+   const bars=[4,13,22].map(y=>Math.max(...centre.slice(y,y+6)));
+   const gaps=[10,18].map(y=>Math.min(...centre.slice(y,y+4)));
+   if(Math.min(...bars)>.2*left&&gaps.every((g,i)=>g<.88*Math.min(bars[i],bars[i+1])))return 'B';
+  }
+ }
+ return letter;
 }
 function ringContrast(gray,p,k,level){
  const pixels=rotatePixels(patch(gray,p,74),74,k).map(v=>Math.min(255,Math.floor(v*123/Math.max(level,1))));
@@ -148,7 +182,7 @@ function tileInfo(gray,data,p){
 function neighbours(tiles,p){
  return [p-15,p+15,p-1,p+1].filter(j=>tiles[j]&&Math.abs(j%15-p%15)<=1).map(j=>tiles[j]);
 }
-function detectBlanks(tiles){
+function detectBlanks(tiles,footprint){
  const anchors=tiles.filter(t=>t.peak>.87),printed=tiles.filter(t=>t.peak>.85);
  if(!printed.length)return;
  const anchor=anchors.length?median(anchors.map(t=>t.level)):tiles[112].level;
@@ -160,6 +194,10 @@ function detectBlanks(tiles){
   t.shadow=reference>140&&ratio<.86&&edge>.79*level;
   const distance=Math.hypot(...stock.map((v,i)=>v-t.chroma[i]));
   if(level<=45||ratio<=.84||ratio>=1.10||peak>=.68||distance>=.25)continue;
+  // At grazing angles a printed bonus one square away can fill the
+  // raised-face window. A real blank must also occupy the square below.
+  const washedOut=level>=250&&edge>=.75*level;
+  if(footprint&&footprint(p)<(washedOut ? .95 : .85)*level)continue;
   // Glare from a raised tile can fill part of the next cell. The
   // shifted windows below can land entirely inside that white patch.
   // In bright light, a blank without a distinct dark edge needs an
@@ -183,19 +221,34 @@ function detectBlanks(tiles){
  }
  for(const t of possible.sort((a,b)=>a.error-b.error).slice(0,2))t.blank=true;
 }
-function connected(tiles,accept){
- if(!accept(tiles[112]))return [];
+// A confirmed tile can be unreadable in this frame and still connect
+// the new move to the centre. Require a clear orientation match first.
+function confirmedCells(tiles,previous){
+ if(!previous||Object.keys(previous).length<2)return;
+ const matches=range(4,k=>tiles.filter(t=>{
+  const top=t.ranks?.[k][0];
+  return top?.score>.78&&ABC[top.j]===previous[rotateCell(t.p,k)];
+ }).length);
+ const k=matches.indexOf(Math.max(...matches));
+ if(matches[k]<Math.max(...matches.filter((_,i)=>i!==k))+2)return;
+ return tiles.map(t=>previous[rotateCell(t.p,k)]);
+}
+function connected(tiles,accept,confirmed){
+ const present=t=>confirmed?.[t.p]||accept(t);
+ if(!present(tiles[112]))return [];
  const queue=[112],seen=new Set(queue);
  for(const p of queue)for(const j of [p-15,p+15,p-1,p+1]){
-  if(tiles[j]&&Math.abs(j%15-p%15)<=1&&!seen.has(j)&&accept(tiles[j])){
+  if(tiles[j]&&Math.abs(j%15-p%15)<=1&&!seen.has(j)&&present(tiles[j])){
    seen.add(j);queue.push(j);
   }
  }
- return queue.map(p=>tiles[p]);
+ // Never report an unreadable bridge as an observed letter.
+ return queue.map(p=>tiles[p]).filter(accept);
 }
-function readFaces(frame,{m},english=false){
+function readFaces(frame,{m},english=false,companions=[],previous){
  bank??=makeBank();
  const coeff=surfaceFit(frame,m),plane=facePlane(m),preview=raster(frame,m,coeff,plane);
+ if(companions.length)combineFrames(preview,companions,m,coeff,plane);
  const gray=luminance(preview),tiles=range(225,p=>tileInfo(gray,preview.data,p));
  let local;
  for(const t of tiles){
@@ -212,13 +265,23 @@ function readFaces(frame,{m},english=false){
   t.ranks=coarse(t.ink,english);
   t.peak=Math.max(...t.ranks.map(r=>r[0].score));
  }
- detectBlanks(tiles);
- const seeds=connected(tiles,t=>t.blank||(!t.shadow&&t.peak>.78));
+ const footprint=p=>{
+  const x=p%15+.5,y=Math.floor(p/15)+.5,b=basis(x,y);
+  const u=x+dot(coeff[0],b),v=y+dot(coeff[1],b);
+  return median(range(25,i=>{
+   const [sx,sy]=project(m,u+(i%5-2)*.10,v+(Math.floor(i/5)-2)*.10);
+   const light=sample(frame.gray,frame.width,frame.height,sx,sy);
+   return frame.inverted?255-light:light;
+  }));
+ };
+ detectBlanks(tiles,Math.hypot(...plane.shift)>.35?footprint:null);
+ const confirmed=confirmedCells(tiles,previous);
+ const seeds=connected(tiles,t=>t.blank||(!t.shadow&&t.peak>.78),confirmed);
  const support=range(4,k=>sum(seeds.map(t=>t.blank?0:Math.max(0,t.ranks[k][0].score-.80))));
  const order=[0,1,2,3].sort((a,b)=>support[b]-support[a]),best=order[0];
  const ambiguous=(support[best]-support[order[1]])/Math.max(1,seeds.length)<.02;
  const eligible=(t,limit)=>t.blank||(!t.shadow&&t.ranks?.[best][0].score>limit);
- for(const t of connected(tiles,t=>eligible(t,.68))){
+ for(const t of connected(tiles,t=>eligible(t,.68),confirmed)){
   if(t.blank)continue;
   t.accept=eligible(t,.78);
   t.ranks[best]=refineLetters(t.ink,best,t.ranks[best]);
@@ -230,7 +293,7 @@ function readFaces(frame,{m},english=false){
   const [a,b]=t.ranks[best];
   t.recovered=a.score>=.78&&a.score-b.score>=.04&&neighbours(tiles,t.p).filter(v=>v.accept).length>=2;
  }
- const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered):[];
+ const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered,confirmed):[];
  const views=range(4,k=>{
   const cells={},blanks=[],uncertain=[];
   for(const t of placed){
@@ -238,6 +301,7 @@ function readFaces(frame,{m},english=false){
    if(t.blank){cells[p]='?';blanks.push(p);continue}
    const [first,second]=t.ranks[k];
    let c=first.score>=.68?ABC[first.j]:'?',doubt=t.recovered||first.score<.8||first.score-second.score<.04;
+   if(k===best&&doubt&&'BEHI'.includes(c))c=checkStrokes(t,k,c);
    if(!english&&c==='A'){
     const signal=ringContrast(gray,t.p,k,t.level);
     if(signal>=16)c='Å';
@@ -247,6 +311,5 @@ function readFaces(frame,{m},english=false){
   }
   return {cells,blanks,uncertain};
  });
- return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous,
-  glare:tiles.filter(t=>t.level>=250).length>4};
+ return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous};
 }

@@ -6,7 +6,7 @@ from pathlib import Path
 
 PARTS = ('timing.js', 'language.js', 'placement.js', 'tally.js', 'ui.js',
          'camera.js', 'touch.js', 'phone.js', 'extra.css', 'phone.css')
-WORKER = ('grid.js', 'dense.js', 'surface.js', 'faces.js', 'worker.js')
+WORKER = ('grid.js', 'dense.js', 'surface.js', 'tracking.js', 'faces.js', 'worker.js')
 DATA = {'masks': 'dm-masks.bin', 'da-cor': 'da-cor.txt.gz', 'da-frequency': 'da-frequency.txt.gz'}
 FONTS = ('400Regular.woff', '700Bold.woff')
 

@@ -202,11 +202,14 @@ const probes=range(1080,i=>{
  return {axis,line,x,y,jac:[...(axis?[0,0,0,a,b,1]:[a,b,1,0,0,0]),-a*c,-b*c]};
 });
 const jacobian=probes.map(p=>p.jac);
-function ridges({gray,width:w,height:h},m,shoulder=6,gain=1){
+function ridges({gray,width:w,height:h,locked},m,shoulder=6,gain=1){
  const delta=new Float64Array(1080),power=new Float64Array(1080);
  const span=8+shoulder,g=new Float64Array(2*span+1),contrast=new Float64Array(17);
  for(let i=0;i<1080;i++){
-  const {x,y,axis}=probes[i];
+  const {x,y,axis,line}=probes[i];
+  // An established grid only tracks its internal rulings. The frame,
+  // table and the players beyond its edges cannot pull the fit around.
+  if(locked&&(line<=0||line>=15))continue;
   const a=m[0]*x+m[1]*y+m[2],b=m[3]*x+m[4]*y+m[5],c=m[6]*x+m[7]*y+m[8];
   if(a/c<0||a/c>=w||b/c<0||b/c>=h)continue;
   for(let j=-span;j<=span;j++){
@@ -253,8 +256,13 @@ function sameGrid(m,n){
   const p=corners[(i+k)%4];return Math.hypot(x-p[0],y-p[1]);
  }))<.65);
 }
-function extentError({gray,width:w,height:h},{m,inside,values},gain){
+function extentError({gray,width:w,height:h},{m,inside,values,outside:extensions,support,counts,votes},gain){
  if(!validDepth(m)||!(det(m)>0))return 'depth';
+ // A shiny rim can look like one more parallel line. Only excuse a
+ // single such line on a well supported grid, and check below that
+ // the perpendicular lines really stop at the playing surface.
+ const extra=extensions.filter(strength=>strength>.52).length;
+ if(extra&&(extra>1||!(votes>=7)||Math.min(...counts)<14||Math.min(...support)<.4))return 'extent';
  const short=[false,false];
  for(let d=0;d<2;d++){
   const across=1-d;
@@ -273,6 +281,7 @@ function extentError({gray,width:w,height:h},{m,inside,values},gain){
      if(samples[1]-.5*(samples[0]+samples[2])>12)hits++;
     }
     if(outside&&hits>=9)return 'extent';
+    if(outside&&extensions[across*2+side]>.52&&(visible<12||hits>3))return 'extent';
     if(!outside&&visible>=8){
      let ends=0;
      for(let j=1;j<=16;j++){
@@ -296,11 +305,11 @@ function selectGrid(frame,maps,gain=1){
  }
  ranked.sort((a,b)=>b.quality-a.quality);
  const best=ranked[0];
- if(Math.max(...best.outside)>.52||extentError(frame,best,gain))return {reason:'extent'};
+ if(extentError(frame,best,gain))return {reason:'extent'};
  if(ranked.some(p=>best.quality-p.quality<.045&&!sameGrid(best.m,p.m)))return {reason:'ambiguous'};
  const weak=Math.min(...best.support);
  if(weak<.28||Math.min(...best.counts)<10)return {reason:'lines'};
- return {...best,path:'bright',confidence:Math.min(gain>1 ? .6 : 1,weak/.65,best.votes/9)};
+ return {...best,path:'bright',gain,confidence:Math.min(gain>1 ? .6 : 1,weak/.65,best.votes/9)};
 }
 // Some English sets have blue triple-letter squares and dark rulings.
 // Invert only the line evidence. Tile reading still uses original pixels.
@@ -315,11 +324,15 @@ function blueGrid(frame){
   const fit=selectGrid(frame,maps);
   if(!fit.m)continue;
   const layout=verifyLayout(chromaLayout(frame,fit.m));
-  if(layout)return {...fit,path:dark?'blue-dark':'blue-light',confidence:Math.min(layout,fit.confidence)};
+  if(layout){
+   frame.inverted=dark;
+   return {...fit,path:dark?'blue-dark':'blue-light',confidence:Math.min(layout,fit.confidence)};
+  }
  }
  frame.gray=gray;
 }
 function locate(frame,english=false){
+ frame.locked=frame.inverted=false;
  frame.gray=luminance(frame);
  if(english){
   const blue=blueGrid(frame);

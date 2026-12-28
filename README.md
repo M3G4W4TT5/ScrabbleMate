@@ -8,7 +8,7 @@ Open [index.html](index.html) in a browser. The page contains the application, f
 
 - **Timer** — On a phone, tap the timer card to start, pause or resume. On desktop, use the clock control. In camera mode, hover over the timer or focus it with the keyboard.
 - **Manual entry** — Select a square and type on desktop. On a phone, end the turn to open the board, then tap or drag letters from the tile keyboard.
-- **Camera entry** — End the turn to scan the board. On a phone, align the board with the guide and take a photo. Review the proposed tiles, correct any mistakes and confirm to score.
+- **Camera entry** — End the turn to scan the board. On desktop the reader tracks the grid, checks for movement inside it and combines a short burst of frames. It finds the grid again automatically if the board moves. On a phone, align the board with the guide and take a photo. Review the proposed tiles, correct any mistakes and confirm to score.
 - **Challenges** — Select the challenger, check the words using the linked dictionaries and enter the ruling. Those links require internet access and may include the word being checked.
 - **Finish or restart** — The flag opens final score adjustments. The plus sign starts new game setup. Confirming setup replaces the previous game.
 
@@ -23,6 +23,8 @@ python3 build.py
 ```
 
 This regenerates `index.html`. Keep that file in the repository alongside the sources. The page can be served on its own at the root of a website or in a subfolder. It uses inline JavaScript and CSS, embedded fonts and a local Web Worker created from a blob. Camera access needs a secure context and permission.
+
+After building, run `node --test tests/camera.cjs` with Node.js 20 or newer to test the embedded camera reader. The tests generate their own inputs and need no webcam or external packages.
 
 | Path | Contents |
 | --- | --- |

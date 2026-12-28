@@ -1235,11 +1235,14 @@ const probes=range(1080,i=>{
  return {axis,line,x,y,jac:[...(axis?[0,0,0,a,b,1]:[a,b,1,0,0,0]),-a*c,-b*c]};
 });
 const jacobian=probes.map(p=>p.jac);
-function ridges({gray,width:w,height:h},m,shoulder=6,gain=1){
+function ridges({gray,width:w,height:h,locked},m,shoulder=6,gain=1){
  const delta=new Float64Array(1080),power=new Float64Array(1080);
  const span=8+shoulder,g=new Float64Array(2*span+1),contrast=new Float64Array(17);
  for(let i=0;i<1080;i++){
-  const {x,y,axis}=probes[i];
+  const {x,y,axis,line}=probes[i];
+  // An established grid only tracks its internal rulings. The frame,
+  // table and the players beyond its edges cannot pull the fit around.
+  if(locked&&(line<=0||line>=15))continue;
   const a=m[0]*x+m[1]*y+m[2],b=m[3]*x+m[4]*y+m[5],c=m[6]*x+m[7]*y+m[8];
   if(a/c<0||a/c>=w||b/c<0||b/c>=h)continue;
   for(let j=-span;j<=span;j++){
@@ -1286,8 +1289,13 @@ function sameGrid(m,n){
   const p=corners[(i+k)%4];return Math.hypot(x-p[0],y-p[1]);
  }))<.65);
 }
-function extentError({gray,width:w,height:h},{m,inside,values},gain){
+function extentError({gray,width:w,height:h},{m,inside,values,outside:extensions,support,counts,votes},gain){
  if(!validDepth(m)||!(det(m)>0))return 'depth';
+ // A shiny rim can look like one more parallel line. Only excuse a
+ // single such line on a well supported grid, and check below that
+ // the perpendicular lines really stop at the playing surface.
+ const extra=extensions.filter(strength=>strength>.52).length;
+ if(extra&&(extra>1||!(votes>=7)||Math.min(...counts)<14||Math.min(...support)<.4))return 'extent';
  const short=[false,false];
  for(let d=0;d<2;d++){
   const across=1-d;
@@ -1306,6 +1314,7 @@ function extentError({gray,width:w,height:h},{m,inside,values},gain){
      if(samples[1]-.5*(samples[0]+samples[2])>12)hits++;
     }
     if(outside&&hits>=9)return 'extent';
+    if(outside&&extensions[across*2+side]>.52&&(visible<12||hits>3))return 'extent';
     if(!outside&&visible>=8){
      let ends=0;
      for(let j=1;j<=16;j++){
@@ -1329,11 +1338,11 @@ function selectGrid(frame,maps,gain=1){
  }
  ranked.sort((a,b)=>b.quality-a.quality);
  const best=ranked[0];
- if(Math.max(...best.outside)>.52||extentError(frame,best,gain))return {reason:'extent'};
+ if(extentError(frame,best,gain))return {reason:'extent'};
  if(ranked.some(p=>best.quality-p.quality<.045&&!sameGrid(best.m,p.m)))return {reason:'ambiguous'};
  const weak=Math.min(...best.support);
  if(weak<.28||Math.min(...best.counts)<10)return {reason:'lines'};
- return {...best,path:'bright',confidence:Math.min(gain>1 ? .6 : 1,weak/.65,best.votes/9)};
+ return {...best,path:'bright',gain,confidence:Math.min(gain>1 ? .6 : 1,weak/.65,best.votes/9)};
 }
 // Some English sets have blue triple-letter squares and dark rulings.
 // Invert only the line evidence. Tile reading still uses original pixels.
@@ -1348,11 +1357,15 @@ function blueGrid(frame){
   const fit=selectGrid(frame,maps);
   if(!fit.m)continue;
   const layout=verifyLayout(chromaLayout(frame,fit.m));
-  if(layout)return {...fit,path:dark?'blue-dark':'blue-light',confidence:Math.min(layout,fit.confidence)};
+  if(layout){
+   frame.inverted=dark;
+   return {...fit,path:dark?'blue-dark':'blue-light',confidence:Math.min(layout,fit.confidence)};
+  }
  }
  frame.gray=gray;
 }
 function locate(frame,english=false){
+ frame.locked=frame.inverted=false;
  frame.gray=luminance(frame);
  if(english){
   const blue=blueGrid(frame);
@@ -1616,6 +1629,71 @@ function raster(frame,m,coeff,{shift,spread}){
  return {data,width:768,height:768};
 }
 
+// A desktop camera stays put between turns. Keep only the geometry, never
+// a reference photo. Still images and phone captures always start fresh.
+function calibration({width,height},{m,path,gain=1,confidence}){
+ return {width,height,m,path,gain,confidence};
+}
+
+function trackedGrid(frame,lock){
+ if(!lock||frame.width!==lock.width||frame.height!==lock.height)return;
+ const {m,path,gain,confidence}=lock;
+ frame.locked=true;
+ frame.inverted=path==='blue-dark';
+ frame.gray=luminance(frame);
+ if(frame.inverted)frame.gray=frame.gray.map(v=>255-v);
+ const fit=evidence(frame,m,gain,path==='dense');
+ if(Math.min(...fit.support)<.28||Math.min(...fit.counts)<10)return;
+
+ // A whole-cell movement can still line up the internal rulings. Check
+ // the premium pattern in board coordinates before trusting that fit.
+ const blue=path.startsWith('blue');
+ let marks=0;
+ for(const [x,y] of premium){
+  let hits=0;
+  for(const dx of [-.22,0,.22])for(const dy of [-.22,0,.22]){
+   const [u,v]=project(m,x+dx,y+dy);
+   const channel=c=>sample(frame.data,frame.width,frame.height,u,v,4,c);
+   const ink=channel(blue?2:0);
+   if(ink>channel(1)+15&&ink>channel(blue?0:2)+6)hits++;
+  }
+  if(hits>=3)marks++;
+ }
+ if(marks<4&&!verifyLayout(chromaLayout(frame,m)))return;
+ return {...fit,path,gain,confidence:Math.min(confidence,...fit.support.map(v=>v/.65))};
+}
+
+// Compare the playing area only. Isolated sensor noise is common in dim
+// rooms. A moving hand or a tile being placed changes entire patches.
+function stablePair(a,b,m){
+ if(a.width!==b.width||a.height!==b.height)return false;
+ let changed=0;
+ for(let row=0;row<15;row++)for(let col=0;col<15;col++){
+  let diff=0;
+  for(let i=0;i<16;i++){
+   const [x,y]=project(m,col+(i%4+.5)/4,row+(Math.floor(i/4)+.5)/4);
+   const p=(Math.floor(y)*a.width+Math.floor(x))*4;
+   const light=f=>f.data[p]+2*f.data[p+1]+f.data[p+2];
+   diff+=Math.abs(light(a)-light(b))/64;
+  }
+  if(diff>60||(diff>30&&++changed>=3))return false;
+ }
+ return true;
+}
+
+// Pool the same projected samples, then run the expensive template bank
+// once. Three frames suppress a transient outlier with the median.
+function combineFrames(preview,companions,m,coeff,plane){
+ const dst=preview.data;
+ const a=raster(companions[0],m,coeff,plane).data;
+ if(companions.length===1){
+  for(let i=0;i<dst.length;i++)dst[i]=(dst[i]+a[i])*.5;
+  return;
+ }
+ const b=raster(companions[1],m,coeff,plane).data;
+ for(let i=0;i<dst.length;i++)dst[i]=clip(dst[i],Math.min(a[i],b[i]),Math.max(a[i],b[i]));
+}
+
 // Port of ocr/field.py. The bundled masks are rendered from DM Sans, never
 // from captures. Match at half size first, then retest five letters.
 const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ';
@@ -1711,8 +1789,42 @@ function refineLetters(ink,k,ranked){
     top=Math.max(top,match(mask,2*x,2*y,4).score);
    return top;
   });
-  return {j,score:mean(scores)};
+  return {j,score:mean(scores),x:2*x,y:2*y};
  }).sort((a,b)=>b.score-a.score);
+}
+// When a template match is close, check the actual strokes before the
+// contrast compression used for overexposed faces. Coordinates here are
+// relative to the 32-pixel glyph window, after compensating for rotation.
+function checkStrokes(tile,k,letter){
+ const choices=tile.ranks[k];
+ const other=letter==='I'?'L':letter==='B'?'E':'B';
+ const alternative=choices.find(r=>ABC[r.j]===other);
+ if(!alternative||choices[0].score-alternative.score>=.04)return letter;
+ const {x,y}=other==='B'?alternative:choices[0];
+ const pixels=rotatePixels(tile.pixels,64,k);
+ const ink=(i,j)=>Math.max(0,tile.level-pixels[(y+j)*64+x+i]);
+ const profile=range(32,i=>mean(range(15,j=>ink(i,j+8))));
+ if(letter==='I'){
+  // A faint foot attached to the stem distinguishes L from I. Measure
+  // close to the stem to avoid the little score printed on the right.
+  const peak=Math.max(...profile.slice(4,25)),stem=profile.indexOf(peak,4);
+  if(peak<=0||stem>21)return letter;
+  const foot=range(28,j=>mean(range(5,i=>ink(stem+6+i,j))));
+  if(Math.max(...foot.slice(16))>.15*peak&&Math.max(...foot.slice(0,12))<.08*peak)return 'L';
+ }else{
+  // B has a second upright. Look for its two enclosed spaces before
+  // promoting it over an E or H, even when both stems are clear.
+  const left=Math.max(...profile.slice(4,16)),right=Math.max(...profile.slice(18,27));
+  const middle=mean(profile.slice(14,18));
+  if(letter==='B'&&right<left*.60&&right<=middle)return 'E';
+  if(other==='B'&&right>left*.65&&middle<Math.min(left,right)*.65){
+   const centre=range(30,j=>mean(range(6,i=>ink(13+i,j))));
+   const bars=[4,13,22].map(y=>Math.max(...centre.slice(y,y+6)));
+   const gaps=[10,18].map(y=>Math.min(...centre.slice(y,y+4)));
+   if(Math.min(...bars)>.2*left&&gaps.every((g,i)=>g<.88*Math.min(bars[i],bars[i+1])))return 'B';
+  }
+ }
+ return letter;
 }
 function ringContrast(gray,p,k,level){
  const pixels=rotatePixels(patch(gray,p,74),74,k).map(v=>Math.min(255,Math.floor(v*123/Math.max(level,1))));
@@ -1766,7 +1878,7 @@ function tileInfo(gray,data,p){
 function neighbours(tiles,p){
  return [p-15,p+15,p-1,p+1].filter(j=>tiles[j]&&Math.abs(j%15-p%15)<=1).map(j=>tiles[j]);
 }
-function detectBlanks(tiles){
+function detectBlanks(tiles,footprint){
  const anchors=tiles.filter(t=>t.peak>.87),printed=tiles.filter(t=>t.peak>.85);
  if(!printed.length)return;
  const anchor=anchors.length?median(anchors.map(t=>t.level)):tiles[112].level;
@@ -1778,6 +1890,10 @@ function detectBlanks(tiles){
   t.shadow=reference>140&&ratio<.86&&edge>.79*level;
   const distance=Math.hypot(...stock.map((v,i)=>v-t.chroma[i]));
   if(level<=45||ratio<=.84||ratio>=1.10||peak>=.68||distance>=.25)continue;
+  // At grazing angles a printed bonus one square away can fill the
+  // raised-face window. A real blank must also occupy the square below.
+  const washedOut=level>=250&&edge>=.75*level;
+  if(footprint&&footprint(p)<(washedOut ? .95 : .85)*level)continue;
   // Glare from a raised tile can fill part of the next cell. The
   // shifted windows below can land entirely inside that white patch.
   // In bright light, a blank without a distinct dark edge needs an
@@ -1801,19 +1917,34 @@ function detectBlanks(tiles){
  }
  for(const t of possible.sort((a,b)=>a.error-b.error).slice(0,2))t.blank=true;
 }
-function connected(tiles,accept){
- if(!accept(tiles[112]))return [];
+// A confirmed tile can be unreadable in this frame and still connect
+// the new move to the centre. Require a clear orientation match first.
+function confirmedCells(tiles,previous){
+ if(!previous||Object.keys(previous).length<2)return;
+ const matches=range(4,k=>tiles.filter(t=>{
+  const top=t.ranks?.[k][0];
+  return top?.score>.78&&ABC[top.j]===previous[rotateCell(t.p,k)];
+ }).length);
+ const k=matches.indexOf(Math.max(...matches));
+ if(matches[k]<Math.max(...matches.filter((_,i)=>i!==k))+2)return;
+ return tiles.map(t=>previous[rotateCell(t.p,k)]);
+}
+function connected(tiles,accept,confirmed){
+ const present=t=>confirmed?.[t.p]||accept(t);
+ if(!present(tiles[112]))return [];
  const queue=[112],seen=new Set(queue);
  for(const p of queue)for(const j of [p-15,p+15,p-1,p+1]){
-  if(tiles[j]&&Math.abs(j%15-p%15)<=1&&!seen.has(j)&&accept(tiles[j])){
+  if(tiles[j]&&Math.abs(j%15-p%15)<=1&&!seen.has(j)&&present(tiles[j])){
    seen.add(j);queue.push(j);
   }
  }
- return queue.map(p=>tiles[p]);
+ // Never report an unreadable bridge as an observed letter.
+ return queue.map(p=>tiles[p]).filter(accept);
 }
-function readFaces(frame,{m},english=false){
+function readFaces(frame,{m},english=false,companions=[],previous){
  bank??=makeBank();
  const coeff=surfaceFit(frame,m),plane=facePlane(m),preview=raster(frame,m,coeff,plane);
+ if(companions.length)combineFrames(preview,companions,m,coeff,plane);
  const gray=luminance(preview),tiles=range(225,p=>tileInfo(gray,preview.data,p));
  let local;
  for(const t of tiles){
@@ -1830,13 +1961,23 @@ function readFaces(frame,{m},english=false){
   t.ranks=coarse(t.ink,english);
   t.peak=Math.max(...t.ranks.map(r=>r[0].score));
  }
- detectBlanks(tiles);
- const seeds=connected(tiles,t=>t.blank||(!t.shadow&&t.peak>.78));
+ const footprint=p=>{
+  const x=p%15+.5,y=Math.floor(p/15)+.5,b=basis(x,y);
+  const u=x+dot(coeff[0],b),v=y+dot(coeff[1],b);
+  return median(range(25,i=>{
+   const [sx,sy]=project(m,u+(i%5-2)*.10,v+(Math.floor(i/5)-2)*.10);
+   const light=sample(frame.gray,frame.width,frame.height,sx,sy);
+   return frame.inverted?255-light:light;
+  }));
+ };
+ detectBlanks(tiles,Math.hypot(...plane.shift)>.35?footprint:null);
+ const confirmed=confirmedCells(tiles,previous);
+ const seeds=connected(tiles,t=>t.blank||(!t.shadow&&t.peak>.78),confirmed);
  const support=range(4,k=>sum(seeds.map(t=>t.blank?0:Math.max(0,t.ranks[k][0].score-.80))));
  const order=[0,1,2,3].sort((a,b)=>support[b]-support[a]),best=order[0];
  const ambiguous=(support[best]-support[order[1]])/Math.max(1,seeds.length)<.02;
  const eligible=(t,limit)=>t.blank||(!t.shadow&&t.ranks?.[best][0].score>limit);
- for(const t of connected(tiles,t=>eligible(t,.68))){
+ for(const t of connected(tiles,t=>eligible(t,.68),confirmed)){
   if(t.blank)continue;
   t.accept=eligible(t,.78);
   t.ranks[best]=refineLetters(t.ink,best,t.ranks[best]);
@@ -1848,7 +1989,7 @@ function readFaces(frame,{m},english=false){
   const [a,b]=t.ranks[best];
   t.recovered=a.score>=.78&&a.score-b.score>=.04&&neighbours(tiles,t.p).filter(v=>v.accept).length>=2;
  }
- const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered):[];
+ const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered,confirmed):[];
  const views=range(4,k=>{
   const cells={},blanks=[],uncertain=[];
   for(const t of placed){
@@ -1856,6 +1997,7 @@ function readFaces(frame,{m},english=false){
    if(t.blank){cells[p]='?';blanks.push(p);continue}
    const [first,second]=t.ranks[k];
    let c=first.score>=.68?ABC[first.j]:'?',doubt=t.recovered||first.score<.8||first.score-second.score<.04;
+   if(k===best&&doubt&&'BEHI'.includes(c))c=checkStrokes(t,k,c);
    if(!english&&c==='A'){
     const signal=ringContrast(gray,t.p,k,t.level);
     if(signal>=16)c='Å';
@@ -1865,11 +2007,10 @@ function readFaces(frame,{m},english=false){
   }
   return {cells,blanks,uncertain};
  });
- return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous,
-  glare:tiles.filter(t=>t.level>=250).length>4};
+ return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous};
 }
 
-// The worker owns just one source frame at a time. No storage or network.
+// Each request owns its frames until the read finishes. No storage or network.
 function describeGrid(frame,result){
  const {width,height}=frame,{m,values,support,counts,path,confidence,votes}=result;
  if(!m)return {detected:false,ready:false,confidence:0,reason:result.reason};
@@ -1969,18 +2110,23 @@ async function inferBlanks(view,previous){
  }
  return guesses;
 }
-async function analyseFrame(frame,previous,allowCrop=false,english=false){
- const start=performance.now(),fit=locate(frame,english),grid=describeGrid(frame,fit);
+async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[]){
+ const start=performance.now(),tracked=trackedGrid(frame,lock);
+ const fit=tracked||locate(frame,english),grid=describeGrid(frame,fit);
+ if(grid.ready)grid.calibration=calibration(frame,fit);
+ grid.tracked=!!tracked;
  grid.gridMs=Math.round(performance.now()-start);
  if(!previous||!grid.detected||(!grid.ready&&!allowCrop))return grid;
- const reading=readFaces(frame,fit,english);
+ const steady=companions.filter(other=>stablePair(frame,other,fit.m));
+ if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
+ const reading=readFaces(frame,fit,english,steady,previous);
  const selected=alignReading(reading,previous);
  const guesses=english?{}:await inferBlanks(reading.views[selected],previous);
- return {...grid,...reading,selected,guesses,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
+ return {...grid,...reading,selected,guesses,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions}})=>{
  try{
-  const result=await analyseFrame(frame,previous,allowCrop,english);
+  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions);
   self.postMessage({id,result},result.preview?[result.preview.buffer]:[]);
  }catch{
   self.postMessage({id,error:true});
@@ -2894,7 +3040,7 @@ let reader=null,jobNumber=0,monitorTimer=0,phase='off',runningBefore=false;
 let lastFrameTime=-1,stalledSince=0;
 const liveStream=()=>stream?.active&&stream.getVideoTracks().some(t=>t.readyState==='live');
 const jobs=new Map();
-let previousCorners=null,review=null;
+let previousCorners=null,review=null,boardLock=null;
 const reviewing=()=>phase==='reading'||phase==='review';
 const cameraLayout=()=>s.cfg.mode==='camera'&&(phone()||!s.cfg.cameraOff||reviewing());
 // A symmetric board can be returned with any starting corner. Compare
@@ -2914,7 +3060,16 @@ function releaseReader(){
  for(const job of jobs.values())job.reject();
  jobs.clear();
 }
-function processFrame(media,previous){
+function captureFrame(media){
+ const w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
+ if(!w||!h)throw Error('frame');
+ const scale=Math.min(1,2200/Math.max(w,h)),image=canvas(Math.round(w*scale),Math.round(h*scale));
+ const context=image.getContext('2d',{willReadFrequently:true});
+ context.drawImage(media,0,0,image.width,image.height);
+ return context.getImageData(0,0,image.width,image.height);
+}
+function processFrame(media,previous,companions=[]){
+ const frame=captureFrame(media);
  if(!reader){
   const url=URL.createObjectURL(new Blob([$('readerSource').textContent],{type:'text/javascript'}));
   try{reader=new Worker(url)}finally{URL.revokeObjectURL(url)}
@@ -2926,16 +3081,36 @@ function processFrame(media,previous){
   const worker=reader;
   worker.onerror=worker.onmessageerror=()=>{if(reader===worker)releaseReader()};
  }
- const w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
- if(!w||!h)throw Error('frame');
- const scale=Math.min(1,2200/Math.max(w,h)),image=canvas(Math.round(w*scale),Math.round(h*scale));
- const context=image.getContext('2d',{willReadFrequently:true});
- context.drawImage(media,0,0,image.width,image.height);
- const frame=context.getImageData(0,0,image.width,image.height),id=++jobNumber;
+ const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
  return new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
-  reader.postMessage({id,frame,previous,english:english(),allowCrop:media!==video},[frame.data.buffer]);
+  reader.postMessage({id,frame,previous,lock,companions,english:english(),allowCrop:media!==video},
+   [frame,...companions].map(f=>f.data.buffer));
  });
+}
+async function readBurst(previous,token){
+ // Span several actual camera frames without depending on the refresh rate.
+ // Keep the last frame as the reference so an early hand can drop out.
+ const frameNumber=()=>video.getVideoPlaybackQuality?.().totalVideoFrames||video.currentTime;
+ for(let attempt=0;attempt<3;attempt++){
+  const companions=[];
+  let last=-1;
+  for(let i=0;i<5;i++){
+   if(token!==camEpoch||!liveStream()||video.paused)throw Error('stale camera');
+   if(video.readyState>=2&&frameNumber()!==last){
+    if(companions.length===2)break;
+    last=frameNumber();
+    companions.push(captureFrame(video));
+   }
+   await new Promise(resolve=>setTimeout(resolve,90));
+  }
+  if(token!==camEpoch||!liveStream()||video.paused||video.readyState<2)throw Error('stale camera');
+  if(last===frameNumber())companions.pop();
+  if(!companions.length)continue;
+  const result=await processFrame(video,previous,companions);
+  if(result.reason!=='motion'||attempt===2||token!==camEpoch)return result;
+ }
+ throw Error('stale camera');
 }
 // Framing, a scan, and the ensuing review share a single clock pause.
 function holdCameraClock(){
@@ -2954,6 +3129,7 @@ function closeCamera(){
  releaseCameraClock(true);
 }
 function releaseStream(){
+ boardLock=null;
  const old=stream;stream=null;
  old?.getTracks().forEach(t=>t.stop());
  video.srcObject=null;
@@ -3051,6 +3227,7 @@ window.addEventListener('pageshow',e=>{if(e.persisted)resumeCamera()});
 // Reuse the live picture and its detected outline only while a failed
 // scan is being realigned. The clock stays held until the move is settled.
 function recoverBoard(result){
+ boardLock=result.reason==='motion'?result.calibration:null;
  beginReview(false);
  review.retry=review.recovering=true;
  previousCorners=null;lastFrameTime=-1;stalledSince=0;
@@ -3077,7 +3254,8 @@ function scheduleMonitor(delay=320){
 function showGuideResult(result){
  const outline=$('cameraOutline');
  if(review?.recovering){
-  review.message=result.ready?L('Brættet er fundet.','Board found.'):L('Brættet er ude af syne.','Board out of view.');
+  review.message=result.ready?L('Brættet er fundet.','Board found.'):
+   result.reason==='motion'?L('Aflæser …','Reading…'):L('Brættet er ude af syne.','Board out of view.');
   $('proposal').textContent=review.message;
  }
  outline.style.display=result.detected?'block':'none';
@@ -3095,7 +3273,7 @@ function showGuideResult(result){
  outline.classList.toggle('found',!!result.ready);
  if(result.ready)frameStatus(L('Brættet er i billedet. Hold det stille …','Board in view. Hold still…'),'ok');
  else if(result.reason==='cropped')frameStatus(L('Flyt kameraet lidt længere væk.','Move the camera back a little.'),'warn');
- else frameStatus(L('Vis hele gitteret, og undgå hænder og genskin.','Show all four corners. Avoid hands and glare.'),'warn');
+ else frameStatus(L('Leder efter hele brættet …','Looking for the board…'));
 }
 async function monitorBoard(){
  const token=camEpoch,started=phase;
@@ -3116,6 +3294,7 @@ async function monitorBoard(){
   if(document.hidden||modal.open||counting){previousCorners=null;scheduleMonitor();return}
   showGuideResult(result);
   if(observeBoard(result)){
+   if(!phone())boardLock=result.calibration;
    if(phase==='setup')return closeCamera();
    if(review?.recovering)return readPhoto(video);
    frameStatus(phone()?L('Klar til foto','Ready to take a photo'):L('Hele brættet er i billedet.','The whole board is in view.'),'ok');
@@ -3176,13 +3355,15 @@ async function readPhoto(media){
   const previous=Object.fromEntries(Object.entries(board).map(([p,t])=>[p,t.c]));
   // processFrame copies the pixels before returning its promise. A phone
   // needs no live camera while the worker reads the captured image.
-  const task=processFrame(media,previous);
+  const desktop=media===video&&!phone();
+  const task=desktop?readBurst(previous,token):processFrame(media,previous);
   if(phone())releaseStream();
   const result=await task;
   if(token!==camEpoch||phase!=='reading')return;
   if(phone()&&!result.ready)return retryMove(L('Vis hele brættet, og tag et nyt foto.','Fit all four corners in the picture and take another photo.'));
   if(media===video&&!result.ready)return recoverBoard(result);
   if(!result.detected)return retryMove(L('Gitteret blev ikke fundet. Prøv et andet foto.','Grid not found. Try another photo.'));
+  if(desktop)boardLock=result.calibration;
   reviewPhoto(result);
  }catch{
   if(phone()&&token===camEpoch)releaseStream();
@@ -3213,10 +3394,10 @@ function proposedMove(view,previous,guesses){
  return choices.sort((a,b)=>b.coords.length-a.coords.length)[0]||
   {error:L('De nye brikker danner ikke ét sammenhængende træk.','The new tiles do not form one connected move.')};
 }
-function reviewPhoto({selected,views,guesses,ready,ambiguous,glare}){
+function reviewPhoto({selected,views,guesses,ready,ambiguous}){
  beginReview(false);
  // Keep just the letter readings and warnings, without the camera pixels.
- review.result={selected,views,guesses,ready,ambiguous,glare};
+ review.result={selected,views,guesses,ready,ambiguous};
  review.rotation=selected;review.omitted=new Set();
  chooseReading();
 }
@@ -3248,7 +3429,6 @@ function chooseReading(){
  if(!result.ready)hints.push(L('En del af brættet er ikke synlig på fotoet.','Part of the board is outside the picture.'));
  if(Object.keys(board).some(i=>board[i].v&&view.cells[i]!==board[i].c))
   hints.push(L('Tidligere brikker er bevaret, selv om nogle ikke kunne genkendes.','Previously confirmed tiles were kept where the photo was unclear.'));
- if(result.glare)hints.push(L('Genskin. Tjek, at alle nye brikker er med.','Glare detected. Check for missing tiles.'));
  if(result.ambiguous)hints.push(L('Tjek læseretningen.','Check the reading direction.'));
  if(omitted.size)hints.push(L('Udeladt: ','Omitted · ')+[...omitted].map(pos).join(', ')+'.');
  const doubtful=view.uncertain.filter(i=>!board[i]&&!omitted.has(i));
