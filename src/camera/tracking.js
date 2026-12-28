@@ -4,6 +4,11 @@ function calibration({width,height},{m,path,gain=1,confidence}){
  return {width,height,m,path,gain,confidence};
 }
 
+function obscuredEdge(inside){
+ return inside.some(lines=>[lines.slice(0,3),lines.slice(-3)]
+  .some(edge=>edge.every(strength=>strength<.12)));
+}
+
 function trackedGrid(frame,lock){
  if(!lock||frame.width!==lock.width||frame.height!==lock.height)return;
  const {m,path,gain,confidence}=lock;
@@ -13,6 +18,9 @@ function trackedGrid(frame,lock){
  if(frame.inverted)frame.gray=frame.gray.map(v=>255-v);
  const fit=evidence(frame,m,gain,path==='dense');
  if(Math.min(...fit.support)<.28||Math.min(...fit.counts)<10)return;
+ // Tracking omits the perimeter. If the two adjacent lines are weak,
+ // re-detect with full edge evidence before declaring the board hidden.
+ if(obscuredEdge(fit.inside))return;
 
  // A whole-cell movement can still line up the internal rulings. Check
  // the premium pattern in board coordinates before trusting that fit.

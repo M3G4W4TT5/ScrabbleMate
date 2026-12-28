@@ -33,9 +33,7 @@ function describeGrid(frame,result){
  // Recovery from internal evidence is useful for stills. During live
  // play, keep asking for a clear view if two whole edge rows/columns
  // are hidden, even if the remaining lattice predicts their location.
- const obscured=result.inside.some(lines=>[lines.slice(0,3),lines.slice(-3)]
-  .some(edge=>edge.every(strength=>strength<.12)));
- const reason=cropped?'cropped':obscured?'obscured':null;
+ const reason=cropped?'cropped':obscuredEdge(result.inside)?'obscured':null;
  return {detected:true,ready:!reason,reason,confidence,path,corners:boundary,
   diagnostics:{support,counts,votes},boardToImage:m,imageToBoard:inverse(m),intersections,cells};
 }

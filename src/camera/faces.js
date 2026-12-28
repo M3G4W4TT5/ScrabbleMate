@@ -245,6 +245,45 @@ function connected(tiles,accept,confirmed){
  // Never report an unreadable bridge as an observed letter.
  return queue.map(p=>tiles[p]).filter(accept);
 }
+
+// A local shadow across an otherwise well-supported run can suppress
+// several letters at once. Require evidence on both sides of the dark
+// tile, and independent recognition of one of the plausible templates.
+function shadowLink(tiles,t,k,english){
+ if(!t.shadow||!(t.ranks?.[k][0].score>.78))return false;
+ const clear=q=>q&&!q.shadow&&q.ranks?.[k][0].score>.72;
+ const p=t.p;
+ if(!(p%15>0&&p%15<14&&clear(tiles[p-1])&&clear(tiles[p+1]))&&
+    !(clear(tiles[p-15])&&clear(tiles[p+15])))return false;
+ const guess=readGlyph(t,k,english,2);
+ return guess?.probability>=.8&&t.ranks[k].slice(0,5).some(r=>ABC[r.j]===guess.letter);
+}
+
+// A blown-out face can break connectivity even if the next letter is
+// legible. Cross at most one featureless square in a straight line. The
+// missing face is never emitted as a tile, guessed as a blank or scored.
+function acrossGlare(tiles,placed,k,english,footprint){
+ const recovered=[];
+ for(const anchor of placed){
+  if(anchor.blank||anchor.recovered)continue;
+  for(const d of [-1,1,-15,15]){
+   const middle=tiles[anchor.p+d],end=tiles[anchor.p+2*d];
+   if(!end||Math.abs(end.p%15-anchor.p%15)>2||end.accept!==undefined||end.shadow)continue;
+   if(!middle.flat||middle.blank||middle.peak>=.68||printed[middle.p])continue;
+   if(middle.level<250||middle.low<.95*middle.level||middle.edge<.85*middle.level)continue;
+   if(!(end.ranks?.[k][0].score>.84)||footprint(middle.p)<.9*middle.level)continue;
+   const guess=readGlyph(end,k,english,2);
+   if(!(guess?.probability>=.9)||guess.letter!==ABC[end.ranks[k][0].j])continue;
+   end.ranks[k]=refineLetters(end.ink,k,end.ranks[k]);
+   end.accept=false;
+   if(end.ranks[k][0].score<.82||ABC[end.ranks[k][0].j]!==guess.letter)continue;
+   end.recovered=true;
+   recovered.push(end);
+  }
+ }
+ return recovered;
+}
+
 function readFaces(frame,{m},english=false,companions=[],previous){
  bank??=makeBank();
  const coeff=surfaceFit(frame,m),plane=facePlane(m),preview=raster(frame,m,coeff,plane);
@@ -280,12 +319,17 @@ function readFaces(frame,{m},english=false,companions=[],previous){
  const support=range(4,k=>sum(seeds.map(t=>t.blank?0:Math.max(0,t.ranks[k][0].score-.80))));
  const order=[0,1,2,3].sort((a,b)=>support[b]-support[a]),best=order[0];
  const ambiguous=(support[best]-support[order[1]])/Math.max(1,seeds.length)<.02;
- const eligible=(t,limit)=>t.blank||(!t.shadow&&t.ranks?.[best][0].score>limit);
+ for(const t of tiles)if(shadowLink(tiles,t,best,english))t.link=true;
+ const eligible=(t,limit)=>t.blank||t.link||(!t.shadow&&t.ranks?.[best][0].score>limit);
  for(const t of connected(tiles,t=>eligible(t,.68),confirmed)){
   if(t.blank)continue;
   t.accept=eligible(t,.78);
   t.ranks[best]=refineLetters(t.ink,best,t.ranks[best]);
-  t.recovered=!t.accept&&t.ranks[best][0].score>=(t.faint ? .80 : .85);
+  t.recovered=!!t.link||(!t.accept&&t.ranks[best][0].score>=(t.faint ? .80 : .85));
+  if(!t.accept&&!t.recovered&&t.ranks[best][0].score>=.8){
+   const guess=readGlyph(t,best,english);
+   t.recovered=guess?.probability>=.9&&guess.letter===ABC[t.ranks[best][0].j];
+  }
  }
  // Recover faint links supported by two clear neighbours and an
  // unambiguous fine match. Keep them flagged in every reading.
@@ -294,6 +338,7 @@ function readFaces(frame,{m},english=false,companions=[],previous){
   t.recovered=a.score>=.78&&a.score-b.score>=.04&&neighbours(tiles,t.p).filter(v=>v.accept).length>=2;
  }
  const placed=support[best]?connected(tiles,t=>t.blank||t.accept||t.recovered,confirmed):[];
+ placed.push(...acrossGlare(tiles,placed,best,english,footprint));
  const views=range(4,k=>{
   const cells={},blanks=[],uncertain=[];
   for(const t of placed){
@@ -301,10 +346,16 @@ function readFaces(frame,{m},english=false,companions=[],previous){
    if(t.blank){cells[p]='?';blanks.push(p);continue}
    const [first,second]=t.ranks[k];
    let c=first.score>=.68?ABC[first.j]:'?',doubt=t.recovered||first.score<.8||first.score-second.score<.04;
-   if(k===best&&doubt&&'BEHI'.includes(c))c=checkStrokes(t,k,c);
+   // Consult the raw strokes for close matches. Keep the existing
+   // template decision and stroke checks when the network is unsure.
+   const guess=k===best&&(doubt||c==='A')?readGlyph(t,k,english):null;
+   if(guess?.probability>=.72)c=guess.letter;
+   else if(k===best&&doubt&&'BEHI'.includes(c))c=checkStrokes(t,k,c);
    if(!english&&c==='A'){
     const signal=ringContrast(gray,t.p,k,t.level);
-    if(signal>=16)c='Å';
+    // On a clipped face the rim of the tile can resemble the ring.
+    const clippedA=t.level>=250&&guess?.letter==='A'&&guess.probability>=.9;
+    if(signal>=(clippedA?22:16))c='Å';
     if(signal===null||signal>=10)doubt=true;
    }
    cells[p]=c;if(doubt)uncertain.push(p);

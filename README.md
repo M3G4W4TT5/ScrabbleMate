@@ -26,6 +26,10 @@ This regenerates `index.html`. Keep that file in the repository alongside the so
 
 After building, run `node --test tests/camera.cjs` with Node.js 20 or newer to test the embedded camera reader. The tests generate their own inputs and need no webcam or external packages.
 
+The reader locates glyphs with templates and uses a small convolutional network for ambiguous letters. It can recover a clearly printed letter beyond a single overexposed square without guessing what was in that square. The model runs in the local worker. Its weights in `assets/tile-cnn.bin` are already included in the build.
+
+To retrain the model, use `python3 scripts/train_letters.py` with NumPy and CPU PyTorch, then rebuild and test. Training uses the bundled DM Sans masks, synthetic lighting, blur, noise, and examples of non-letter patterns. It reads no camera photos. See the script for the reference library versions.
+
 | Path | Contents |
 | --- | --- |
 | `src/template.html` | Page structure, base styles, game state and scoring |

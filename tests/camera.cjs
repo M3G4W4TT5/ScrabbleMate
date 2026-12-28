@@ -7,9 +7,10 @@ const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const source=html.match(/<script type="text\/plain" id="readerSource">([\s\S]+?)<\/script>/)[1];
 const worker=new Function('self',source+`
 return {analyseFrame,stablePair,checkStrokes,rotatePixels,detectBlanks,
- confirmedCells,connected,ABC,premium}`)({});
+ confirmedCells,connected,ABC,premium,classifyGlyph,readGlyph,acrossGlare,shadowLink,
+ coarse,init:()=>bank??=makeBank()}`)({});
 
-function board({rim=false,extraRow=false,offset=0,background=36,hand=false}={}){
+function board({rim=false,extraRow=false,offset=0,background=36,hand=false,faded=false}={}){
  const width=576,height=576,data=new Uint8ClampedArray(width*height*4);
  const left=78+offset,top=78,cell=28,end=top+cell*15;
  function rect(x,y,w,h,r,g=r,b=r){
@@ -23,7 +24,7 @@ function board({rim=false,extraRow=false,offset=0,background=36,hand=false}={}){
  for(const [x,y] of worker.premium)rect(left+x*cell-11,top+y*cell-11,22,22,214,58,50);
  for(let i=0;i<16;i++){
   rect(left+i*cell-1,top,3,420+(extraRow?cell:0),235);
-  rect(left,top+i*cell-1,420,3,235);
+  if(!faded||(i!==1&&i!==2))rect(left,top+i*cell-1,420,3,235);
  }
  if(rim||extraRow)rect(left,end+cell-1,420,3,235);
  if(hand)rect(left+200,top+200,80,40,255,225,209);
@@ -62,6 +63,13 @@ test('a moving obstruction on the board blocks a read',async()=>{
  assert.equal(result.reason,'motion');
  assert.equal(result.ready,false);
  assert.equal(result.views,undefined);
+});
+
+test('a visible outer edge can confirm a tracked board with faded inner lines',async()=>{
+ const lock=(await worker.analyseFrame(board())).calibration;
+ const frame=await worker.analyseFrame(board({faded:true}),null,false,false,lock);
+ assert.ok(frame.ready);
+ assert.equal(frame.tracked,false);
 });
 
 test('one disturbed frame is dropped without discarding a steady pair',async()=>{
@@ -126,4 +134,72 @@ test('only two closed bowls justify promoting a close B over E or H',()=>{
  assert.equal(glyph('E','B',[uprights[0],crossbar,...caps],0),'E');
  assert.equal(glyph('H','B',closed,0),'B');
  assert.equal(glyph('E','B',closed,0),'B');
+});
+
+const masks=fs.readFileSync(path.join(__dirname,'../assets/dm-masks.bin'));
+function letterPixels(letter,size=1,blur=0){
+ const base=(3*worker.ABC.indexOf(letter)+size)*1024;
+ const pixels=new Float32Array(64*64).fill(240);
+ for(let y=0;y<32;y++)for(let x=0;x<32;x++){
+  let amount=0,total=0;
+  for(let d=-9;d<=9;d++){
+   const weight=blur?Math.exp(-.5*(d/blur)**2):Number(d===0);
+   if(y+d>=0&&y+d<32)amount+=masks[base+32*(y+d)+x]*weight;
+   total+=weight;
+  }
+  pixels[64*(16+y)+x+16]-=.8*amount/total;
+ }
+ return pixels;
+}
+
+test('the bundled network recognises three sizes of each glyph with and without vertical blur',()=>{
+ for(const letter of worker.ABC)for(let size=0;size<3;size++)for(const blur of [0,4]){
+  const result=worker.classifyGlyph(letterPixels(letter,size,blur),16,16);
+  assert.equal(result?.letter,letter,`${letter}, size ${size}, blur ${blur}`);
+ }
+ assert.equal(worker.classifyGlyph(new Uint8Array(4096).fill(180),16,16),null);
+});
+
+test('the second reading respects board rotation and the selected alphabet',()=>{
+ for(let k=0;k<4;k++){
+  const tile={pixels:worker.rotatePixels(letterPixels('Ø'),64,(4-k)%4),ranks:[]};
+  tile.ranks[k]=[{x:8,y:8}];
+  assert.equal(worker.readGlyph(tile,k,false,2).letter,'Ø');
+  assert.equal(worker.readGlyph(tile,k,true,2),undefined);
+ }
+});
+
+function candidate(p,c){
+ worker.init();
+ const pixels=letterPixels(c),ink=pixels.map(v=>240-v);
+ return {p,pixels,ink,ranks:worker.coarse(ink,false)};
+}
+
+test('a saturated gap can reveal a letter without creating a blank or crossing an empty cell',()=>{
+ const tiles=Array.from({length:225},(_,p)=>({p}));
+ const anchor=tiles[112];
+ const gap=Object.assign(tiles[127],{level:254,low:254,edge:245,peak:0,flat:true});
+ const read=light=>worker.acrossGlare(tiles,[anchor],0,false,()=>light);
+ tiles[142]=candidate(142,'V');
+ assert.deepEqual(read(90),[]);
+ gap.low=190;
+ assert.deepEqual(read(254),[]);
+ gap.low=254;
+ const letters=read(254);
+ assert.deepEqual(letters.map(t=>t.p),[142]);
+ assert.equal(worker.ABC[letters[0].ranks[0][0].j],'V');
+ assert.ok(letters[0].recovered);
+ assert.ok(!gap.blank);
+});
+
+test('shadow recovery needs two opposing neighbours and independent agreement',()=>{
+ const tiles=Array.from({length:225},(_,p)=>({p}));
+ const dark=tiles[112]={...candidate(112,'D'),shadow:true};
+ tiles[111]=candidate(111,'U');
+ tiles[97]=candidate(97,'A');
+ assert.equal(worker.shadowLink(tiles,dark,0,false),false);
+ tiles[113]=candidate(113,'S');
+ assert.equal(worker.shadowLink(tiles,dark,0,false),true);
+ dark.pixels.fill(120);
+ assert.equal(worker.shadowLink(tiles,dark,0,false),false);
 });
