@@ -106,15 +106,29 @@ async function readPosition(frame,fit,previous,english,usedBlanks,geometry){
  }
  return {...reading,selected,guesses};
 }
-async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0){
+async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0,trace){
  const start=performance.now(),tracked=trackedGrid(frame,lock);
  const fit=tracked||locate(frame,english),grid=describeGrid(frame,fit);
  if(grid.ready)grid.calibration=calibration(frame,fit);
  grid.tracked=!!tracked;
+ if(trace)grid.trace=trace;
  grid.gridMs=Math.round(performance.now()-start);
  if(!previous||!grid.detected||(!grid.ready&&!allowCrop))return grid;
  const steady=companions.slice(-2).reverse().filter(other=>stablePair(frame,other,fit.m));
+ // Optional diagnostics follow capture order, even though OCR runs newest first.
+ // Keep the selected letters only, never the large preview buffers.
+ if(trace)for(const sample of [...companions,frame])
+  trace.push({status:sample===frame||steady.includes(sample)?'unused':'motion'});
  if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
+ async function read(sample,geometry){
+  const result=await readPosition(sample,fit,previous,english,usedBlanks,geometry);
+  if(trace){
+   const {selected,views,guesses,ambiguous}=result;
+   trace[sample===frame?companions.length:companions.indexOf(sample)]=
+    {status:'read',selected,view:views[selected],guesses,ambiguous};
+  }
+  return result;
+ }
  let reading;
  if(steady.length){
   // All stable frames use the same physical grid. Only the transform is
@@ -127,14 +141,14 @@ async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=nu
    }
    // Spend the full template search on the deciding frame when the two
    // newest readings could not establish a complete move.
-   return readPosition(sample,fit,previous,english,usedBlanks,{...geometry,full:index===2});
+   return read(sample,{...geometry,full:index===2});
   },previous,english,usedBlanks);
- }else reading=await readPosition(frame,fit,previous,english,usedBlanks);
+ }else reading=await read(frame);
  return {...grid,...reading,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks,trace}})=>{
  try{
-  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks);
+  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks,trace);
   self.postMessage({id,result},result.preview?[result.preview.buffer]:[]);
  }catch{
   self.postMessage({id,error:true});

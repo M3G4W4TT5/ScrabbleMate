@@ -641,6 +641,24 @@ a{color:#613dce;font-weight:bold;text-decoration:none}
 .player.credit{box-shadow:0 0 0 3px #8e60fa40}
 .lostTile{display:grid;place-items:center;background:#ffdea2;border-radius:20%;font-weight:bold;box-shadow:0 3px 0 #d9a64e}
 
+#debugChoice .note{margin:4px 0 0 25px}
+#debugChoice input{flex:none}
+#historyBtn[data-debug]{position:relative}
+#historyBtn[data-debug]::after{content:"";position:absolute;top:10%;right:10%;width:7px;height:7px;border-radius:50%;background:#c33262;box-shadow:0 0 0 2px white}
+#debugLog{border-radius:14px;background:#f4f1ff;padding:14px 16px;margin:12px 0}
+#debugLog .debugTitle,#debugLog .debugActions{display:flex;align-items:center;gap:8px}
+#debugLog .debugTitle{color:#5133ad;margin-bottom:3px}
+#debugLog .debugActions{margin:10px 0 0;justify-content:space-between}
+#debugLog button{font-size:14px;min-height:40px;padding:0 12px;border-radius:11px}
+#debugDownload{color:#5232b3;background:white;border:1px solid #ded5fc}
+#debugDownload:hover{background:#e8e1ff}
+#debugDelete{color:#9e2647}
+#debugDelete:hover{background:#ffe5ef}
+#debugLog button:disabled{opacity:.65}
+#debugMessage:not(:empty){margin-top:8px;color:#982747}
+#setup #debugLog{margin:0}
+#setup #debugLog .debugActions{margin-bottom:8px}
+
 .phoneOnly,#captureGuide{display:none}
 .phoneMode .wrap{
  --gutter:clamp(12px,4.2vw,24px);width:100%;max-width:580px;
@@ -2464,15 +2482,29 @@ async function readPosition(frame,fit,previous,english,usedBlanks,geometry){
  }
  return {...reading,selected,guesses};
 }
-async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0){
+async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0,trace){
  const start=performance.now(),tracked=trackedGrid(frame,lock);
  const fit=tracked||locate(frame,english),grid=describeGrid(frame,fit);
  if(grid.ready)grid.calibration=calibration(frame,fit);
  grid.tracked=!!tracked;
+ if(trace)grid.trace=trace;
  grid.gridMs=Math.round(performance.now()-start);
  if(!previous||!grid.detected||(!grid.ready&&!allowCrop))return grid;
  const steady=companions.slice(-2).reverse().filter(other=>stablePair(frame,other,fit.m));
+ // Optional diagnostics follow capture order, even though OCR runs newest first.
+ // Keep the selected letters only, never the large preview buffers.
+ if(trace)for(const sample of [...companions,frame])
+  trace.push({status:sample===frame||steady.includes(sample)?'unused':'motion'});
  if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
+ async function read(sample,geometry){
+  const result=await readPosition(sample,fit,previous,english,usedBlanks,geometry);
+  if(trace){
+   const {selected,views,guesses,ambiguous}=result;
+   trace[sample===frame?companions.length:companions.indexOf(sample)]=
+    {status:'read',selected,view:views[selected],guesses,ambiguous};
+  }
+  return result;
+ }
  let reading;
  if(steady.length){
   // All stable frames use the same physical grid. Only the transform is
@@ -2485,14 +2517,14 @@ async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=nu
    }
    // Spend the full template search on the deciding frame when the two
    // newest readings could not establish a complete move.
-   return readPosition(sample,fit,previous,english,usedBlanks,{...geometry,full:index===2});
+   return read(sample,{...geometry,full:index===2});
   },previous,english,usedBlanks);
- }else reading=await readPosition(frame,fit,previous,english,usedBlanks);
+ }else reading=await read(frame);
  return {...grid,...reading,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks,trace}})=>{
  try{
-  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks);
+  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks,trace);
   self.postMessage({id,result},result.preview?[result.preview.buffer]:[]);
  }catch{
   self.postMessage({id,error:true});
@@ -2882,6 +2914,7 @@ function refresh(){
  $('players').parentElement.style.setProperty('--count',names.length);
  $('players').parentElement.classList.toggle('four',names.length===4);
  $('settings').disabled=!!s.final;
+ cameraDebug?.indicator();
  $('finishBtn').title=s.final?L('Slutstilling','Final scores'):L('Afslut spillet','Finish game');
  $('finishBtn').setAttribute('aria-label',$('finishBtn').title);
  $('undoBtn').disabled=!s.turns.length&&!s.final;
@@ -3108,10 +3141,11 @@ function scoreSound(kind,index=0,factor=2){
 function commit(pass){
  if(counting||s.final||phase==='reading'||(!pass&&(!Number.isFinite(draft.points)||review?.conflicts)))return;
  const announce=cameraLayout()||phone();
- if(review)leaveReview(false);
  enableAudio();
  const t=pass?{points:0,added:{},label:'Pas'}:{points:draft.points,added:draft.added,label:manual?'Manuelt':draft.words.map(w=>w.name).join(' + ')+(draft.bonus?' (+50)':'')};
  t.words=pass?[]:draft.words.map(w=>w.name);t.before=left();t.input=pass?null:{selected,dir,blank,manual,raw:word.value};
+ cameraDebug?.recordTurn(t,review);
+ if(review)leaveReview(false);
  const who=turn(),steps=pass?[]:draft.steps||[];
  // Persist once, before the first animation frame. A reload cannot duplicate
  // the play and the next player never pays for the time spent counting.
@@ -3171,12 +3205,14 @@ function undo(){
  if(reviewing())leaveReview(false);
  hideTurnNotice();
  const t=s.turns.pop();
+ cameraDebug?.undoTurn();
  s.end=0;s.left=t.before;resetDraft();
  if(t.input){const a=t.input;selected=a.selected;dir=a.dir;changeMode(a.manual);blank=a.blank;word.value=a.raw;chosen=true;caret=a.raw.length}
  if((cameraLayout()||phone())&&t.input)beginReview(true);
  save();refresh();
 }
 function setup(fresh){
+ const debug=cameraDebug?.settings(fresh);
  const cfg=s.cfg,running=!!s.end,used=duration-left(),locked=!fresh&&s.turns.length>0;
  if(running)pause();
  let applied=false,n=names.length,lang=cfg.locale||'da',mode=cfg.mode,kind=cfg.clock;
@@ -3221,6 +3257,7 @@ function setup(fresh){
    $('shortcut-'+id).onclick=()=>{applied=true;modal.close();resumeClock();action()};
   }
   modal.className=fresh?'setup welcome':'setup';modal.lang=lang;
+  debug?.mount(T);
   if(fresh)$('modalHeading').innerHTML='Scrabble<span>Mate</span>';
   $('close').setAttribute('aria-label',T('Luk','Close'));
   const pick=k=>{
@@ -3239,10 +3276,11 @@ function setup(fresh){
     $('clockSummary').textContent=T('Tid pr. tur · ','Time per turn · ')+range+' s';
    }
    $('cameraChoice').hidden=phone()&&!camera;
+   debug?.mode(camera);
    $('enableCam').hidden=camera;
    $('cameraNote').textContent=!camera?T('Lad kameraet aflæse brikkerne, og godkend selv hvert træk.','Scan the tiles with your camera and confirm each move.'):
     phone()?T('Tag et foto efter hver tur. Kameraet er kun tændt, mens du tager billedet.','Take a photo at the end of each turn. The camera only runs during capture.'):
-    (place?T('Vis hele brættet i næste trin. ','Position the board next. '):'')+T('Kameraet er aktivt under spillet. Billederne bliver på enheden og gemmes ikke.','The camera stays on during play. Images stay on this device and are never saved.');
+    (place?T('Vis hele brættet i næste trin. ','Position the board next. '):'')+T('Kameraet er aktivt under spillet. Billederne behandles på enheden.','The camera stays on during play. Images are processed on this device.');
    $('setupSubmit').innerHTML=(place?T('Placér brættet','Position board'):fresh?T('Gør klar til spil','Start game'):T('Gem indstillinger','Save settings'))+icon('right');
   }
   $('enableCam').onclick=()=>{$('mode').value='camera';fields();$('setupSubmit').focus()};
@@ -3272,6 +3310,7 @@ function setup(fresh){
    const resume=running||(runningBefore&&!keepReview);
    if(reviewing()&&!keepReview){leaveReview(false);resetDraft()}
    if(fresh){stopCam();s=initial();resetDraft()}
+   debug?.apply(mode);
    if(mode==='hand'&&!keepReview)stopCam();
    if(mode!==cfg.mode||cfg.cameraOff||lang!==(cfg.locale||'da'))resetDraft();
    names=people;s.cfg=config;s.sound=sound;applyLanguage();refresh();
@@ -3350,6 +3389,7 @@ function hist(){
   return '<div class="log">'+faces[a]+'<span><small>'+L('Runde ','Round ')+(1+Math.floor(i/names.length))+' · '+esc(names[a])+'</small><b>'+esc(turnLabel(t))+'</b>'+(c?'<small>'+esc(names[c.by])+(c.won?L(' fik medhold · turen bortfaldt',' won · move reversed'):L(' tabte udfordringen · −10 pt.',' lost · −10 pts'))+'</small>':'')+'</span><b>'+(c?.won?0:t.points)+' pt.</b></div>'
  }).reverse().join('');
  show(L('Historik','History'),'<div id="events">'+(rows||'<p>'+L('Her kan I se ordene og pointene efter hver tur.','Your plays and scores will appear here.')+'</p>')+'</div>'+(!s.final&&s.turns.at(-1)?.challenge?'<button class="historyAction" id="undoChallenge">'+icon('undo')+L('Fortryd afgørelsen','Undo ruling')+'</button>':'')+(rows||s.final?'<button class="historyAction" id="undo">'+icon('undo')+(s.final?L('Åbn spillet igen','Reopen game'):L('Fortryd seneste tur','Undo last turn'))+'</button>':''));
+ cameraDebug?.panel();
  if($('undoChallenge'))$('undoChallenge').onclick=()=>{
   if(reviewing()){leaveReview(true);resetDraft()}
   const playing=!!s.end,used=duration-left();pause();delete s.turns.at(-1).challenge;
@@ -3378,6 +3418,7 @@ function result(celebrate=false){
   return '<div>'+faces[i]+'<strong>'+esc(names[i])+'</strong><span>'+totals[i]+' pt.</span><b class="place p'+rank+'">'+rank+'</b></div>'
  }).join('')+'</div></div>'+(best?'<p class="best">'+L('Bedste træk','Best play')+' · '+esc(names[best.i%names.length])+'<br><b>'+esc(best.label)+' · '+best.points+L(' point',' pts')+'</b></p>':'')+'<div class="actions"><button class="quiet" id="reopen">'+L('Åbn igen','Reopen')+'</button><button class="primary" id="new">'+L('Nyt spil','New game')+'</button></div>');
  modal.className='finish';
+ cameraDebug?.panel();
  if(celebrate){
   if(s.sound&&fanfare){fanfare.currentTime=0;fanfare.volume=.64;fanfare.play().catch(()=>{})}
   else if(s.sound){enableAudio();scoreSound('bingo')}
@@ -3448,12 +3489,16 @@ function processFrame(media,previous,companions=[]){
   worker.onerror=worker.onmessageerror=()=>{if(reader===worker)releaseReader()};
  }
  const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
- return new Promise((resolve,reject)=>{
+ // Only move scans have a previous board. Never record the framing monitor.
+ const record=previous&&cameraDebug?.capture(media,frame,companions,lock);
+ const task=new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
   const usedBlanks=previous?Object.values(board).filter(t=>t.v===0).length:0;
-  reader.postMessage({id,frame,previous,lock,companions,usedBlanks,english:english(),allowCrop:media!==video},
+  reader.postMessage({id,frame,previous,lock,companions,usedBlanks,english:english(),allowCrop:media!==video,trace:record?[]:undefined},
    [frame,...companions].map(f=>f.data.buffer));
  });
+ if(record)task.then(record,()=>record());
+ return task;
 }
 async function readBurst(previous,token){
  // Span several actual camera frames without depending on the refresh rate.
@@ -3678,7 +3723,7 @@ function cameraSettings(msg=''){
  if(reviewing()){leaveReview(true);resetDraft()}
  lastFrameTime=-1;stalledSince=0;phase='settings';
  showView(L('Kamera og foto','Camera and photo'),msg||(stream?L('Kontrollerer brættet …','Checking the board…'):L('Kameraet er slukket.','Camera is off.')),
-  L('Vis hele spillefeltet. Billederne behandles på enheden og gemmes ikke.','Show the entire grid. Images are processed locally and never saved by the app.'));
+  L('Vis hele spillefeltet. Billederne behandles på enheden.','Show the entire grid. Images are processed on this device.'));
  previousCorners=null;scheduleMonitor();
 }
 $('camConfig').onclick=()=>cameraSettings();
@@ -4233,6 +4278,339 @@ phoneQuery.addEventListener?.('change',()=>{
  refresh();
 });
 
+const cameraDebug=(()=>{
+const readerVersion='eb423a9471810b6b';
+// Stored ZIP entries. JPEGs are already compressed, and keeping Blob parts
+// lets the browser back a whole game's download with files instead of RAM.
+function makeArchive(){
+ const parts=[],directory=[],encoder=new TextEncoder();
+ let offset=0;
+ const crcTable=Uint32Array.from({length:256},(_,c)=>{
+  for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);
+  return c;
+ });
+ async function add(name,blob){
+  if(typeof blob==='string')blob=new Blob([blob]);
+  const path=encoder.encode(name);
+  if(directory.length>=65535||offset+30+path.length+blob.size>0xffffffff)throw Error('ZIP size limit');
+  let crc=-1;
+  for(const byte of new Uint8Array(await blob.arrayBuffer()))crc=crcTable[(crc^byte)&255]^(crc>>>8);
+  const entry=new Uint8Array(46+path.length),view=new DataView(entry.buffer);
+  view.setUint32(0,0x02014b50,true);
+  view.setUint16(4,20,true);view.setUint16(6,20,true);
+  view.setUint16(8,0x800,true); // UTF-8, stored
+  view.setUint16(14,33,true); // DOS epoch, actual scan times are in the manifest
+  view.setUint32(16,~crc,true);
+  view.setUint32(20,blob.size,true);view.setUint32(24,blob.size,true);
+  view.setUint16(28,path.length,true);
+  view.setUint32(42,offset,true);
+  entry.set(path,46);
+  const header=new Uint8Array(30);
+  new DataView(header.buffer).setUint32(0,0x04034b50,true);
+  header.set(entry.subarray(6,32),4);
+  parts.push(header,path,blob);
+  directory.push(entry);
+  offset+=header.length+path.length+blob.size;
+ }
+ function finish(){
+  const end=new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true);
+  end.setUint16(8,directory.length,true);end.setUint16(10,directory.length,true);
+  end.setUint32(12,directory.reduce((n,entry)=>n+entry.length,0),true);
+  end.setUint32(16,offset,true);
+  return new Blob([...parts,...directory,end],{type:'application/zip'});
+ }
+ return {add,finish};
+}
+
+// Temporary, opt-in camera diagnostics. The normal save only carries the
+// session key, counters and compact turn outcomes. Images live in IndexedDB.
+let database,lastEpoch,requestNumber;
+const pending=new Set(),memory=new Map();
+const squares=tiles=>Object.fromEntries(Object.entries(tiles).map(([p,t])=>[pos(+p),t]));
+const pad=n=>String(n).padStart(3,'0');
+
+function openStore(){
+ return database??=new Promise((resolve,reject)=>{
+  const req=indexedDB.open('scrabblemate-camera-debug',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('scans');
+  req.onerror=req.onblocked=()=>reject(Error('Storage unavailable'));
+  req.onsuccess=()=>{
+   req.result.onversionchange=()=>{req.result.close();database=null};
+   resolve(req.result);
+  };
+ });
+}
+async function store(mode,action){
+ const db=await openStore();
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('scans',mode),req=action(tx.objectStore('scans'));
+  tx.oncomplete=()=>resolve(req.result);
+  tx.onabort=()=>reject(tx.error);
+ });
+}
+async function discard(d){
+ if(!d)return;
+ memory.clear();
+ // Wait for earlier writes before deleting this game, including the last turn.
+ await Promise.all([...pending]);
+ if(d.scans&&(!d.memoryOnly||d.persisted))
+  await store('readwrite',table=>table.delete(IDBKeyRange.bound([d.id,0],[d.id,Infinity])));
+}
+function indicator(){
+ const button=$('historyBtn'),active=s.debug?.enabled&&!s.final&&s.cfg.mode==='camera';
+ button.toggleAttribute('data-debug',!!active);
+ const title=L('Historik','History')+(active?L(' · Kameralog aktiv',' · Camera debug on'):'');
+ button.title=title;button.setAttribute('aria-label',title);
+}
+function warn(d){
+ if(s.debug!==d||d.warning)return;
+ d.warning=true;
+ notice(L('Kameraloggen er begrænset. Se Historik.','Camera logging is limited. Check History.'));
+}
+
+// Copy the same pixels the worker is about to take ownership of. Encoding
+// finishes asynchronously and cannot hold up the review or scoring clock.
+function jpeg(frame){
+ return new Promise(resolve=>{
+  try{
+   const image=canvas(frame.width,frame.height);
+   image.getContext('2d').putImageData(frame,0,0);
+   image.toBlob(blob=>resolve(blob),'image/jpeg',.94);
+  }catch{resolve(null)}
+ });
+}
+function reading({view,selected,guesses,ambiguous},before){
+ const {raw,marked,start,dir,error}=proposedMove(view,before,guesses);
+ return {rotation:selected,ambiguous,word:raw,start:raw?pos(start):undefined,
+  direction:raw?(dir===1?'across':'down'):undefined,error,
+  cells:squares(view.cells),uncertain:view.uncertain.map(pos),blanks:view.blanks.map(pos),
+  guesses:squares(guesses),inferred:view.inferred===undefined?undefined:pos(view.inferred),
+  blankOffsets:marked};
+}
+function describe(result,before){
+ if(!result)return {reason:'interrupted'};
+ const {ready,detected,reason,consensus,compared,samples,tracked,path,confidence,
+  boardToImage,gridMs,ocrMs,selected,views}=result;
+ const info={ready,detected,reason,consensus,compared,samples,tracked,path,confidence,boardToImage,gridMs,ocrMs};
+ if(views){
+  const view=views[selected],move=proposedMove(view,before,result.guesses);
+  info.reading=reading({...result,view},before);
+  if(move.raw){
+   const scored=score(before,move.start,move.dir,move.raw,move.marked);
+   info.proposal={word:move.raw,added:squares(scored.added),words:scored.words,points:scored.points,error:scored.error};
+  }
+ }
+ return info;
+}
+async function persist(d,meta,images){
+ const frames=await Promise.all(images);
+ if(s.debug!==d)return;
+ const record={meta,frames},key=[d.id,meta.attempt];
+ const size=frames.reduce((n,blob)=>n+(blob?.size||0),0);
+ // A browser with blocked storage can still produce a ZIP in the open tab.
+ try{
+  if(d.memoryOnly)throw Error('No persistent game save');
+  await store('readwrite',table=>table.put(record,key));
+  d.persisted=true;
+ }catch{
+  if(s.debug!==d)return;
+  d.memoryOnly=true;
+  if((d.memoryBytes||0)+size>128*1024*1024)throw Error('Memory limit');
+  memory.set(meta.attempt,record);
+  d.memoryBytes=(d.memoryBytes||0)+size;
+  warn(d);
+ }
+ if(s.debug!==d)return;
+ if(frames.includes(null))warn(d);
+ d.frames+=frames.filter(Boolean).length;d.bytes+=size;save();
+ updatePanel();
+}
+function capture(media,frame,companions,lock){
+ const d=s.debug;
+ if(!d?.enabled||!cameraEnabled())return;
+ // Without a saved game key, disk records would be impossible to retrieve.
+ if(!d.scans){
+  try{d.memoryOnly=JSON.parse(localStorage.getItem(KEY))?.debug?.id!==d.id}
+  catch{d.memoryOnly=true}
+ }
+ const before=board,attempt=++d.scans;
+ if(camEpoch!==lastEpoch){requestNumber=attempt;lastEpoch=camEpoch}
+ d.pending??=attempt;
+ const meta={attempt,request:requestNumber,group:d.pending,turn:s.turns.length+1,seat:turn()+1,
+  at:new Date().toISOString(),language:locale,tiles:s.cfg.count,readerVersion,
+  source:media!==video?'photo':phone()?'phone':'desktop',
+  width:frame.width,height:frame.height,lock,boardBefore:squares(before)};
+ const images=[...companions,frame].map(jpeg);
+ return result=>{
+  const task=(async()=>{
+   meta.result=describe(result,before);
+   meta.frames=images.map((_,i)=>{
+    const trace=result?.trace?.[i];
+    if(!trace)return {status:meta.result.reason||'unread'};
+    return trace.view?{status:trace.status,reading:reading(trace,before)}:trace;
+   });
+   await persist(d,meta,images);
+  })().catch(()=>{
+   if(s.debug!==d)return;
+   d.enabled=false;warn(d);save();indicator();updatePanel();
+  });
+  pending.add(task);
+  task.finally(()=>pending.delete(task));
+ };
+}
+
+// Multiple retries can belong to one physical play. Never associate an
+// earlier scan with a replacement play merely because its turn number matches.
+function recordTurn(t,review){
+ const d=s.debug;
+ if(!d?.pending)return;
+ if(d.enabled){
+  const fromScan=t.input&&!t.input.manual&&review?.result;
+  d.outcomes.push({group:d.pending,turn:s.turns.length+1,
+   method:!t.input?'pass':t.input.manual?'points':fromScan?'camera':'manual',
+   attempt:fromScan?d.scans:undefined,rotation:fromScan?review.rotation:undefined,
+   omitted:fromScan?[...review.omitted].map(pos):undefined,
+   words:t.words,added:squares(t.added),points:t.points});
+ }
+ delete d.pending;
+}
+function undoTurn(){
+ const d=s.debug;
+ if(!d)return;
+ delete d.pending;
+ for(const entry of d.outcomes)if(entry.turn===s.turns.length+1)entry.undone=true;
+}
+
+async function exportLog(d,progress){
+ await Promise.all([...pending]);
+ const zip=makeArchive(),scans=[],missingAttempts=[],summary=[];
+ const outcomes=d.outcomes.map(entry=>({...entry,status:entry.undone?'undone':
+  s.turns[entry.turn-1]?.challenge?.won?'reversed':'confirmed'}));
+ const count=d.scans;
+ for(let i=1;i<=count;i++){
+  progress(i,count);
+  const record=memory.get(i)||(d.persisted&&await store('readonly',table=>table.get([d.id,i])));
+  if(!record){missingAttempts.push(i);continue}
+  const {meta,frames}=record;
+  const folder='turn-'+pad(meta.turn)+'/scan-'+pad(i);
+  for(const [k,blob] of frames.entries()){
+   if(!blob)continue;
+   const file=folder+'-frame-'+(k+1)+(blob.type==='image/png'?'.png':'.jpg');
+   await zip.add(file,blob);
+   meta.frames[k].file=file;
+  }
+  scans.push(meta);
+  const chosen=outcomes.find(o=>o.group===meta.group);
+  const read=meta.result.reading?.word||meta.result.reason||meta.result.consensus||'unresolved';
+  const outcome=chosen?(chosen.words.join(' + ')||chosen.method)+' ('+chosen.points+' pt, '+chosen.status+')':'unconfirmed';
+  summary.push('Turn '+meta.turn+' / scan '+i+'    Read '+read+'    Final '+outcome);
+ }
+ if(!scans.length)throw Error('No scans available');
+ const exported=new Date().toISOString();
+ await zip.add('moves.txt',summary.join('\n')+'\n');
+ await zip.add('manifest.json',JSON.stringify({format:'ScrabbleMate camera log v1',exported,
+  notes:'Frames are in capture order. A request includes automatic retries. A group links scans to a turn outcome. A zero tile value means a blank.',
+  missingAttempts,scans,outcomes},null,2));
+ return {blob:zip.finish(),missing:missingAttempts.length,
+  filename:'ScrabbleMate-'+exported.slice(0,19).replaceAll(':','-')+'.zip'};
+}
+
+function updatePanel(){
+ const panel=$('debugLog'),d=s.debug;
+ if(!panel||!d)return;
+ const T=panel.lang==='da'?(a,b)=>a:(a,b)=>b;
+ const size=(d.bytes/1048576).toFixed(1).replace('.',T(',','.'));
+ const scans=d.scans+(d.scans===1?T(' aflæsning',' scan'):T(' aflæsninger',' scans'));
+ const frames=d.frames+(d.frames===1?T(' billede',' frame'):T(' billeder',' frames'));
+ $('debugSize').textContent=[scans,frames,size+' MB'].join(' · ');
+ if(d.warning)$('debugMessage').textContent=T('Nogle billeder mangler eller findes kun i denne fane. Hent loggen inden du lukker fanen.','Some frames may be missing or only available in this tab. Download before closing it.');
+}
+function panel(T=L,fresh=false){
+ const d=s.debug;
+ if(!d?.scans)return;
+ const section=document.createElement('section');
+ section.id='debugLog';section.lang=T('da','en');
+ section.innerHTML=`
+  <div class="debugTitle">${icon('camera')}<strong>${T('Kameralog','Camera log')}</strong></div>
+  <div class="note" id="debugSize"></div>
+  <div class="debugActions">
+   <button type="button" class="quiet" id="debugDownload">${T('Hent ZIP','Download ZIP')}</button>
+   ${fresh?'':'<button type="button" id="debugDelete">'+T('Slet log','Delete log')+'</button>'}
+  </div>
+  <div class="note" id="debugMessage" role="status"></div>
+  ${fresh?'<div class="note">'+T('Loggen slettes, når du starter et nyt spil.','Starting a new game clears this log.')+'</div>':''}`;
+ if(fresh)$('setupSubmit').before(section);
+ else if(modal.classList.contains('finish'))content.querySelector('.actions').before(section);
+ else $('events').before(section);
+ updatePanel();
+ const get=$('debugDownload'),remove=$('debugDelete'),message=$('debugMessage');
+ const restart=fresh?$('setupSubmit'):$('new');
+ get.onclick=async()=>{
+  get.disabled=true;
+  if(remove)remove.disabled=true;
+  if(restart)restart.disabled=true;
+  const label=get.textContent;
+  try{
+   const {blob,filename,missing}=await exportLog(d,(i,n)=>get.textContent=T('Pakker ','Preparing ')+i+' / '+n);
+   if(s.debug!==d)return;
+   const a=document.createElement('a');
+   a.download=filename;a.href=URL.createObjectURL(blob);
+   document.body.append(a);a.click();a.remove();
+   setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+   if(missing)message.textContent=T('Manglende aflæsninger i ZIP-filen · ','Scans missing from ZIP · ')+missing;
+  }catch{
+   message.textContent=T('Loggen kunne ikke hentes. Prøv igen i denne fane.','Could not download the log. Try again in this tab.');
+  }finally{
+   get.textContent=label;get.disabled=false;
+   if(remove)remove.disabled=false;
+   if(restart)restart.disabled=false;
+  }
+ };
+ if(remove)remove.onclick=()=>{
+  confirmBox(T('Slet kameralog?','Delete camera log?'),
+   T('Alle gemte billeder og aflæsninger slettes, og logning slås fra. Stillingen bevares.',
+     'This clears the saved frames and readings and turns off logging. Your scores stay the same.'),
+   T('Slet log','Delete log'),async()=>{
+    d.enabled=false;save();indicator();
+    try{
+     await discard(d);
+     if(s.debug===d){delete s.debug;save();notice(T('Kameralog slettet.','Camera log deleted.'))}
+    }catch{notice(T('Loggen kunne ikke slettes. Prøv igen.','Could not delete the log. Try again.'))}
+   });
+ };
+}
+function settings(fresh){
+ const previous=s.debug;
+ let checked=!fresh&&!!previous?.enabled;
+ function mount(T){
+  $('cameraChoice').insertAdjacentHTML('afterend',`
+   <div id="debugChoice" hidden>
+    <label class="check"><input type="checkbox" id="debugCheck" aria-describedby="debugHelp" ${checked?'checked':''}>
+     ${T('Debug-tilstand · Gem aflæsninger','Debug mode · Save camera scans')}</label>
+    <p class="note" id="debugHelp">${T('Hele billeder og aflæsninger gemmes på enheden. Hent ZIP-filen i Historik eller Slutstilling.',
+      'Full frames and readings stay on this device. Download a ZIP from History or Final scores.')}</p>
+   </div>`);
+  $('debugCheck').onchange=e=>checked=e.target.checked;
+  if(fresh)panel(T,true);
+ }
+ function apply(mode){
+  if(fresh){
+   lastEpoch=undefined;
+   discard(previous).catch(()=>notice(L('Den gamle kameralog kunne ikke slettes.','Unable to clear the previous camera log.')));
+  }
+  const enabled=checked&&mode==='camera';
+  if(enabled&&!s.debug)s.debug={id:Date.now()+'-'+Math.random(),scans:0,frames:0,bytes:0,outcomes:[]};
+  if(s.debug){
+   s.debug.enabled=enabled;
+   if(!enabled)delete s.debug.pending;
+  }
+ }
+ return {mount,mode:camera=>$('debugChoice').hidden=!camera,apply};
+}
+return {settings,indicator,panel,capture,recordTurn,undoTurn};
+
+})();
 applyLanguage();refresh();if(!restored)setup(true);else resumeCamera();setInterval(tick,120);document.addEventListener('visibilitychange',tick);
 </script>
 </body></html>

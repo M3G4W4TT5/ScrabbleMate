@@ -14,6 +14,16 @@ Open [index.html](index.html) in a browser. The page contains the application, f
 
 Images are processed in the browser. Games and settings are stored in the current browser when local storage is available. There is no account or cross-device sync.
 
+## Optional camera debug mode
+
+Select **Camera** in setup or Settings and check **Debug mode · Save camera scans**. Logging starts when you save the settings. A dot on History indicates that logging is on. Each new game starts with logging off.
+
+Only move scans are logged, including retakes, failed scans and automatic retries. The recording includes the full camera view at reader resolution, which can include people around the board. The app saves high-quality JPEG copies locally in IndexedDB. It does not record video, setup checks or audio, and never uploads the log. If browser storage is blocked, the open tab can hold up to 128 MiB of frames and will show a notice.
+
+Choose **Download ZIP** in History or Final scores. You can turn off logging and download the existing scans later in the same game. **Delete log** turns off logging and clears the captures while keeping the scores. Confirming a new game clears the previous log, so download it first.
+
+The ZIP groups pictures by turn. `moves.txt` summarises readings and outcomes. `manifest.json` links each frame to the reading made on the original pixels, the board before the scan, any uncertainty, the proposed move and the confirmed tiles and points. Frames are in capture order. The reader can skip a frame due to motion or because two other frames already agreed. Player names are omitted.
+
 ## Make changes
 
 Edit the files under `src/` and run the following command at the repository root with Python 3.8 or newer. The build uses only the Python standard library.
@@ -25,6 +35,10 @@ python3 build.py
 This regenerates `index.html`. Keep that file in the repository alongside the sources. The page can be served on its own at the root of a website or in a subfolder. It uses inline JavaScript and CSS, embedded fonts and a local Web Worker created from a blob. Camera access needs a secure context and permission.
 
 After building, run `node --test tests/camera.cjs` with Node.js 20 or newer to test the embedded camera reader. The tests generate their own inputs and need no webcam or external packages.
+
+The temporary recorder lives in `src/debug/`. Run `python3 build.py --no-camera-debug` for a standalone build without it. To retire it for subsequent builds, set `CAMERA_DEBUG = False` in `build.py` and rebuild. The build will then work without the entire `src/debug/` directory.
+
+With Playwright and Chromium available, run `node --test tests/debug.cjs` to test capture, storage, ZIP integrity and deletion in the browser. Set `CHROMIUM_PATH` to use an existing Chromium executable. These optional tests use generated images and Python's standard ZIP reader.
 
 The reader locates glyphs with templates and uses a small convolutional network for ambiguous letters. Both run in the local worker. The model weights in `assets/tile-cnn.bin` are already included in the build.
 

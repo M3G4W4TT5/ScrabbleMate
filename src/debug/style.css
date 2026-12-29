@@ -1,0 +1,17 @@
+#debugChoice .note{margin:4px 0 0 25px}
+#debugChoice input{flex:none}
+#historyBtn[data-debug]{position:relative}
+#historyBtn[data-debug]::after{content:"";position:absolute;top:10%;right:10%;width:7px;height:7px;border-radius:50%;background:#c33262;box-shadow:0 0 0 2px white}
+#debugLog{border-radius:14px;background:#f4f1ff;padding:14px 16px;margin:12px 0}
+#debugLog .debugTitle,#debugLog .debugActions{display:flex;align-items:center;gap:8px}
+#debugLog .debugTitle{color:#5133ad;margin-bottom:3px}
+#debugLog .debugActions{margin:10px 0 0;justify-content:space-between}
+#debugLog button{font-size:14px;min-height:40px;padding:0 12px;border-radius:11px}
+#debugDownload{color:#5232b3;background:white;border:1px solid #ded5fc}
+#debugDownload:hover{background:#e8e1ff}
+#debugDelete{color:#9e2647}
+#debugDelete:hover{background:#ffe5ef}
+#debugLog button:disabled{opacity:.65}
+#debugMessage:not(:empty){margin-top:8px;color:#982747}
+#setup #debugLog{margin:0}
+#setup #debugLog .debugActions{margin-bottom:8px}

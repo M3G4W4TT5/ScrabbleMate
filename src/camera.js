@@ -47,12 +47,16 @@ function processFrame(media,previous,companions=[]){
   worker.onerror=worker.onmessageerror=()=>{if(reader===worker)releaseReader()};
  }
  const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
- return new Promise((resolve,reject)=>{
+ // Only move scans have a previous board. Never record the framing monitor.
+ const record=previous&&cameraDebug?.capture(media,frame,companions,lock);
+ const task=new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
   const usedBlanks=previous?Object.values(board).filter(t=>t.v===0).length:0;
-  reader.postMessage({id,frame,previous,lock,companions,usedBlanks,english:english(),allowCrop:media!==video},
+  reader.postMessage({id,frame,previous,lock,companions,usedBlanks,english:english(),allowCrop:media!==video,trace:record?[]:undefined},
    [frame,...companions].map(f=>f.data.buffer));
  });
+ if(record)task.then(record,()=>record());
+ return task;
 }
 async function readBurst(previous,token){
  // Span several actual camera frames without depending on the refresh rate.
@@ -277,7 +281,7 @@ function cameraSettings(msg=''){
  if(reviewing()){leaveReview(true);resetDraft()}
  lastFrameTime=-1;stalledSince=0;phase='settings';
  showView(L('Kamera og foto','Camera and photo'),msg||(stream?L('Kontrollerer brættet …','Checking the board…'):L('Kameraet er slukket.','Camera is off.')),
-  L('Vis hele spillefeltet. Billederne behandles på enheden og gemmes ikke.','Show the entire grid. Images are processed locally and never saved by the app.'));
+  L('Vis hele spillefeltet. Billederne behandles på enheden.','Show the entire grid. Images are processed on this device.'));
  previousCorners=null;scheduleMonitor();
 }
 $('camConfig').onclick=()=>cameraSettings();

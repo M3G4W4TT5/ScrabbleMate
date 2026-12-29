@@ -148,6 +148,7 @@ h2{font-size:17px}
 }
 @media(max-width:365px){.player{padding-inline:2px;column-gap:2px}.clock>div{gap:8px}.clockPanel{padding-inline:10px}.who{font-size:12px}}
 @@extra.css@@
+@@debug.css@@
 @@phone.css@@</style>
 <body>
 <div class="wrap">
@@ -443,6 +444,7 @@ function refresh(){
  $('players').parentElement.style.setProperty('--count',names.length);
  $('players').parentElement.classList.toggle('four',names.length===4);
  $('settings').disabled=!!s.final;
+ cameraDebug?.indicator();
  $('finishBtn').title=s.final?L('Slutstilling','Final scores'):L('Afslut spillet','Finish game');
  $('finishBtn').setAttribute('aria-label',$('finishBtn').title);
  $('undoBtn').disabled=!s.turns.length&&!s.final;
@@ -496,10 +498,11 @@ function update(){
 function commit(pass){
  if(counting||s.final||phase==='reading'||(!pass&&(!Number.isFinite(draft.points)||review?.conflicts)))return;
  const announce=cameraLayout()||phone();
- if(review)leaveReview(false);
  enableAudio();
  const t=pass?{points:0,added:{},label:'Pas'}:{points:draft.points,added:draft.added,label:manual?'Manuelt':draft.words.map(w=>w.name).join(' + ')+(draft.bonus?' (+50)':'')};
  t.words=pass?[]:draft.words.map(w=>w.name);t.before=left();t.input=pass?null:{selected,dir,blank,manual,raw:word.value};
+ cameraDebug?.recordTurn(t,review);
+ if(review)leaveReview(false);
  const who=turn(),steps=pass?[]:draft.steps||[];
  // Persist once, before the first animation frame. A reload cannot duplicate
  // the play and the next player never pays for the time spent counting.
@@ -559,6 +562,7 @@ function undo(){
  if(reviewing())leaveReview(false);
  hideTurnNotice();
  const t=s.turns.pop();
+ cameraDebug?.undoTurn();
  s.end=0;s.left=t.before;resetDraft();
  if(t.input){const a=t.input;selected=a.selected;dir=a.dir;changeMode(a.manual);blank=a.blank;word.value=a.raw;chosen=true;caret=a.raw.length}
  if((cameraLayout()||phone())&&t.input)beginReview(true);
@@ -577,6 +581,7 @@ function canvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h
 @@camera.js@@
 @@touch.js@@
 @@phone.js@@
+const cameraDebug=@@debug.js@@;
 applyLanguage();refresh();if(!restored)setup(true);else resumeCamera();setInterval(tick,120);document.addEventListener('visibilitychange',tick);
 </script>
 </body></html>

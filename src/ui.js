@@ -1,4 +1,5 @@
 function setup(fresh){
+ const debug=cameraDebug?.settings(fresh);
  const cfg=s.cfg,running=!!s.end,used=duration-left(),locked=!fresh&&s.turns.length>0;
  if(running)pause();
  let applied=false,n=names.length,lang=cfg.locale||'da',mode=cfg.mode,kind=cfg.clock;
@@ -43,6 +44,7 @@ function setup(fresh){
    $('shortcut-'+id).onclick=()=>{applied=true;modal.close();resumeClock();action()};
   }
   modal.className=fresh?'setup welcome':'setup';modal.lang=lang;
+  debug?.mount(T);
   if(fresh)$('modalHeading').innerHTML='Scrabble<span>Mate</span>';
   $('close').setAttribute('aria-label',T('Luk','Close'));
   const pick=k=>{
@@ -61,10 +63,11 @@ function setup(fresh){
     $('clockSummary').textContent=T('Tid pr. tur · ','Time per turn · ')+range+' s';
    }
    $('cameraChoice').hidden=phone()&&!camera;
+   debug?.mode(camera);
    $('enableCam').hidden=camera;
    $('cameraNote').textContent=!camera?T('Lad kameraet aflæse brikkerne, og godkend selv hvert træk.','Scan the tiles with your camera and confirm each move.'):
     phone()?T('Tag et foto efter hver tur. Kameraet er kun tændt, mens du tager billedet.','Take a photo at the end of each turn. The camera only runs during capture.'):
-    (place?T('Vis hele brættet i næste trin. ','Position the board next. '):'')+T('Kameraet er aktivt under spillet. Billederne bliver på enheden og gemmes ikke.','The camera stays on during play. Images stay on this device and are never saved.');
+    (place?T('Vis hele brættet i næste trin. ','Position the board next. '):'')+T('Kameraet er aktivt under spillet. Billederne behandles på enheden.','The camera stays on during play. Images are processed on this device.');
    $('setupSubmit').innerHTML=(place?T('Placér brættet','Position board'):fresh?T('Gør klar til spil','Start game'):T('Gem indstillinger','Save settings'))+icon('right');
   }
   $('enableCam').onclick=()=>{$('mode').value='camera';fields();$('setupSubmit').focus()};
@@ -94,6 +97,7 @@ function setup(fresh){
    const resume=running||(runningBefore&&!keepReview);
    if(reviewing()&&!keepReview){leaveReview(false);resetDraft()}
    if(fresh){stopCam();s=initial();resetDraft()}
+   debug?.apply(mode);
    if(mode==='hand'&&!keepReview)stopCam();
    if(mode!==cfg.mode||cfg.cameraOff||lang!==(cfg.locale||'da'))resetDraft();
    names=people;s.cfg=config;s.sound=sound;applyLanguage();refresh();
@@ -172,6 +176,7 @@ function hist(){
   return '<div class="log">'+faces[a]+'<span><small>'+L('Runde ','Round ')+(1+Math.floor(i/names.length))+' · '+esc(names[a])+'</small><b>'+esc(turnLabel(t))+'</b>'+(c?'<small>'+esc(names[c.by])+(c.won?L(' fik medhold · turen bortfaldt',' won · move reversed'):L(' tabte udfordringen · −10 pt.',' lost · −10 pts'))+'</small>':'')+'</span><b>'+(c?.won?0:t.points)+' pt.</b></div>'
  }).reverse().join('');
  show(L('Historik','History'),'<div id="events">'+(rows||'<p>'+L('Her kan I se ordene og pointene efter hver tur.','Your plays and scores will appear here.')+'</p>')+'</div>'+(!s.final&&s.turns.at(-1)?.challenge?'<button class="historyAction" id="undoChallenge">'+icon('undo')+L('Fortryd afgørelsen','Undo ruling')+'</button>':'')+(rows||s.final?'<button class="historyAction" id="undo">'+icon('undo')+(s.final?L('Åbn spillet igen','Reopen game'):L('Fortryd seneste tur','Undo last turn'))+'</button>':''));
+ cameraDebug?.panel();
  if($('undoChallenge'))$('undoChallenge').onclick=()=>{
   if(reviewing()){leaveReview(true);resetDraft()}
   const playing=!!s.end,used=duration-left();pause();delete s.turns.at(-1).challenge;
@@ -200,6 +205,7 @@ function result(celebrate=false){
   return '<div>'+faces[i]+'<strong>'+esc(names[i])+'</strong><span>'+totals[i]+' pt.</span><b class="place p'+rank+'">'+rank+'</b></div>'
  }).join('')+'</div></div>'+(best?'<p class="best">'+L('Bedste træk','Best play')+' · '+esc(names[best.i%names.length])+'<br><b>'+esc(best.label)+' · '+best.points+L(' point',' pts')+'</b></p>':'')+'<div class="actions"><button class="quiet" id="reopen">'+L('Åbn igen','Reopen')+'</button><button class="primary" id="new">'+L('Nyt spil','New game')+'</button></div>');
  modal.className='finish';
+ cameraDebug?.panel();
  if(celebrate){
   if(s.sound&&fanfare){fanfare.currentTime=0;fanfare.volume=.64;fanfare.play().catch(()=>{})}
   else if(s.sound){enableAudio();scoreSound('bingo')}

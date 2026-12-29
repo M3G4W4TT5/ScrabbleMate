@@ -76,7 +76,8 @@ test('a visible outer edge can confirm a tracked board with faded inner lines',a
 test('one disturbed frame is dropped without discarding a steady pair',async()=>{
  const a=board(),b=board({background:250}),hand=board({hand:true});
  const lock=(await worker.analyseFrame(a)).calibration;
- const result=await worker.analyseFrame(a,{},false,false,lock,[hand,b]);
+ const result=await worker.analyseFrame(a,{},false,false,lock,[hand,b],0,[]);
+ assert.deepEqual(result.trace.map(t=>t.status),['motion','read','read']);
  assert.equal(result.ready,true);
  assert.equal(result.samples,2);
  assert.equal(result.compared,2);
@@ -362,13 +363,28 @@ test('the worker reads separate camera pixels and resolves an EL / EL / BI burst
  const first=shot('E','L',2),second=shot('E','L',-1),last=shot('B','I',0);
  const lock={m:[48,0,23.5,0,48,23.5,0,0,1],path:'bright',confidence:1,width:768,height:768};
  const single=await worker.analyseFrame(last,previous,false,false,lock);
+ assert.equal(single.trace,undefined);
  const cells=r=>r.views[r.selected].cells;
  assert.ok(single.ready);
  assert.deepEqual(cells(single),{...previous,174:'B',189:'I'});
- const burst=await worker.analyseFrame(last,previous,false,false,single.calibration,[first,second]);
+ const burst=await worker.analyseFrame(last,previous,false,false,single.calibration,[first,second],0,[]);
  assert.equal(burst.compared,3);
  assert.equal(burst.consensus,'move');
  assert.deepEqual(cells(burst),{...previous,174:'E',189:'L'});
+ assert.deepEqual(burst.trace.map(t=>t.view.cells[174]+t.view.cells[189]),['EL','EL','BI']);
+ assert.ok(burst.trace.every(t=>!t.preview));
+});
+
+test('diagnostics distinguish skipped frames, individual stills and a failed grid',async()=>{
+ const lock=(await worker.analyseFrame(board())).calibration;
+ const still=await worker.analyseFrame(board(),{},true,false,null,[],0,[]);
+ assert.deepEqual(still.trace.map(t=>t.status),['read']);
+ const stable=await worker.analyseFrame(board(),{},false,false,lock,[board(),board()],0,[]);
+ assert.deepEqual(stable.trace.map(t=>t.status),['unused','read','read']);
+ assert.equal(stable.consensus,'unchanged');
+ const failed=await worker.analyseFrame(board({extraRow:true}),{},false,false,null,[],0,[]);
+ assert.equal(failed.reason,'extent');
+ assert.deepEqual(failed.trace,[]);
 });
 
 test('a tilted H8 still anchors an off-centre opening in every orientation',()=>{
