@@ -5,7 +5,21 @@ let reader=null,readerURL=null,jobNumber=0,monitorTimer=0,phase='off',runningBef
 let lastFrameTime=-1,stalledSince=0;
 const liveStream=()=>stream?.active&&stream.getVideoTracks().some(t=>t.readyState==='live');
 const jobs=new Map();
-let previousCorners=null,review=null,boardLock=null;
+let previousCorners=null,review=null,boardLock=null,phonePreview;
+// Only a committed move advances the reference. It lives for the
+// current desktop camera session and never enters a saved game.
+let lastBoard=null;
+function rememberBoard(added){
+ if(!Object.keys(added).length)return;
+ const texture=review?.result?.texture;
+ lastBoard=texture?{...texture,rotation:review.rotation,positions:Object.keys({...board,...added})}:null;
+}
+function matchingBoard(previous){
+ if(!lastBoard||!previous)return;
+ if(lastBoard.positions.length!==Object.keys(previous).length||
+    lastBoard.positions.some(p=>!previous[p])){lastBoard=null;return}
+ return lastBoard;
+}
 const reviewing=()=>phase==='reading'||phase==='review';
 const cameraLayout=()=>s.cfg.mode==='camera'&&(phone()||!s.cfg.cameraOff||reviewing());
 // A symmetric board can be returned with any starting corner. Compare
@@ -17,7 +31,8 @@ function observeBoard(sample){
  if(!prior)return false;
  return prior.some((_,k)=>now.every(([x,y],i)=>{
   const [u,v]=prior[(i+k)%4],[a,b]=now[(i+1)%4];
-  return Math.hypot(x-u,y-v)<Math.max(4,Math.hypot(x-a,y-b)*.025);
+  // Allow for small handheld shifts. The phone freezes the exact accepted frame.
+  return Math.hypot(x-u,y-v)<Math.max(4,Math.hypot(x-a,y-b)*(phone() ? .04 : .025));
  }));
 }
 function releaseReader(){
@@ -38,8 +53,8 @@ function captureFrame(media,surface){
  context.drawImage(media,0,0,image.width,image.height);
  return context.getImageData(0,0,image.width,image.height);
 }
-function processFrame(media,previous,companions=[],surface){
- const frame=captureFrame(media,surface);
+function processFrame(media,previous,companions=[],surface,photo){
+ const frame=photo?.frame??captureFrame(media,surface);
  if(!reader){
   // Keep the blob alive for the optional second worker during a burst.
   readerURL=URL.createObjectURL(new Blob([$('readerSource').textContent],{type:'text/javascript'}));
@@ -52,7 +67,8 @@ function processFrame(media,previous,companions=[],surface){
   const worker=reader;
   worker.onerror=worker.onmessageerror=()=>{if(reader===worker)releaseReader()};
  }
- const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
+ const id=++jobNumber,lock=photo?.calibration??(media===video&&!phone()&&(previous||review?.recovering)?boardLock:null);
+ const allowCrop=media!==video||!!(phone()&&previous);
  // Only move scans have a previous board. Never record the framing monitor.
  const record=previous&&cameraDebug?.capture(media,frame,companions,lock);
  // Transfer the actual buffers. Structured cloning ImageData itself can
@@ -61,7 +77,8 @@ function processFrame(media,previous,companions=[],surface){
  const task=new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
   const usedBlanks=previous?Object.values(board).filter(t=>t.v===0).length:0;
-  reader.postMessage({id,frame:packet(frame),previous,lock,companions:companions.map(packet),usedBlanks,english:english(),allowCrop:media!==video,trace:record?[]:undefined},
+  const reference=companions.length?matchingBoard(previous):undefined;
+  reader.postMessage({id,frame:packet(frame),previous,lock,reference,companions:companions.map(packet),usedBlanks,english:english(),allowCrop,trace:record?[]:undefined},
    [frame,...companions].map(f=>f.data.buffer));
  });
  if(record)task.then(record,()=>record());
@@ -114,7 +131,8 @@ function closeCamera(){
  releaseCameraClock(true);
 }
 function releaseStream(){
- boardLock=null;
+ stopMeter();
+ boardLock=null;lastBoard=null;phonePreview=null;
  const old=stream;stream=null;
  old?.getTracks().forEach(t=>t.stop());
  video.srcObject=null;
@@ -144,6 +162,9 @@ function frameStatus(message,kind=''){
 }
 function showView(title,status,advice){
  holdCameraClock();
+ const finder=phone()&&phase==='capture'&&!!stream;
+ cameraDialog.classList.toggle('viewfinder',finder);
+ $('cameraOutline').setAttribute('preserveAspectRatio',finder?'xMidYMid meet':'none');
  $('cameraTitle').textContent=title;
  if(!cameraDialog.open)cameraDialog.showModal();
  cameraDialog.scrollTop=0;
@@ -157,11 +178,12 @@ function showView(title,status,advice){
  $('camNow').hidden=!active||checking;
  $('camHand').textContent=active?L('Sluk kamera','Turn off camera'):L('Skriv selv','Enter a word');
  $('pickImage').hidden=checking;
- $('nativeShot').hidden=!phone()||checking||active;
- $('nativeShot').textContent=L('Brug telefonens kamera','Use phone camera');
+ $('nativeShot').hidden=!phone()||checking;
+ $('nativeShot').innerHTML=finder?L('Kameraapp','Camera app')+icon('external'):L('Brug telefonens kamera','Use phone camera');
+ $('pickImage').innerHTML=finder?icon('photo')+L('Fotos','Photos'):L('Vælg foto','Choose photo');
  if(phone()){
-  $('camHand').textContent=L('Skriv selv','Enter a word');
-  $('camNow').innerHTML=icon('camera')+L('Tag foto','Take photo');
+  $('camHand').innerHTML=finder?icon('edit')+L('Skriv selv','Enter word'):L('Skriv selv','Enter a word');
+  $('camNow').innerHTML=icon('camera')+'<span>'+L('Tag foto','Take photo')+'</span>';
  }else $('camNow').textContent=L('Aflæs nu','Scan now');
  $('cameraAdvice').textContent=advice;
  frameStatus(status,phase==='error'?'warn':'');
@@ -174,8 +196,8 @@ function cameraFailure(message){
 function guide(){
  if(phone()){
   phase='capture';previousCorners=null;
-  return showView(L('Tag et foto','Take a photo'),L('Finder brættet …','Looking for the board…'),
-   L('Hold telefonen over brættet. Få alle fire hjørner med, og tryk på Tag foto.','Hold your phone above the board. Fit all four corners inside the frame and tap Take photo.'));
+  return showView(L('Scan brættet','Scan the board'),L('Autoscan','Auto scan'),
+   L('Automatisk foto, når brættet er i ro','Auto-capture when steady'));
  }
  phase='setup';previousCorners=null;
  showView(L('Placér brættet','Position the board'),
@@ -196,6 +218,8 @@ async function startCamera(){
   const next=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
   if(token!==camEpoch||!cameraEnabled()){next.getTracks().forEach(t=>t.stop());return}
   stream=next;video.srcObject=next;video.hidden=false;
+  meter=exposureControl(next.getVideoTracks?.()[0]);
+  watchLight();
   await video.play();
   if(token!==camEpoch)return;
   lastFrameTime=-1;stalledSince=0;
@@ -256,7 +280,9 @@ function showGuideResult(result){
   }
  }
  outline.classList.toggle('found',!!result.ready);
- if(result.ready)frameStatus(L('Brættet er i billedet. Hold det stille …','Board in view. Hold still…'),'ok');
+ if(result.ready&&phone())frameStatus(L('Hold stille …','Hold still…'),'ok');
+ else if(result.ready)frameStatus(L('Brættet er i billedet. Hold det stille …','Board in view. Hold still…'),'ok');
+ else if(phone())frameStatus(L('Autoscan','Auto scan'));
  else if(result.reason==='cropped')frameStatus(L('Flyt kameraet lidt længere væk.','Move the camera back a little.'),'warn');
  else frameStatus(L('Leder efter hele brættet …','Looking for the board…'));
 }
@@ -274,17 +300,25 @@ async function monitorBoard(){
  }
  stalledSince=0;lastFrameTime=video.currentTime;
  try{
-  const result=await processFrame(video);
+  const surface=started==='capture'?(phonePreview??=canvas(1,1)):undefined;
+  const result=await processFrame(video,undefined,[],surface);
   if(token!==camEpoch||phase!==started)return;
   if(document.hidden||modal.open||counting){previousCorners=null;scheduleMonitor();return}
   showGuideResult(result);
+  if(result.ready)meterBoard(result.calibration);
   if(observeBoard(result)){
+   if(surface&&phone()){
+    // The phone may have moved during detection. Read the very pixels
+    // that passed the second check, never a later frame from the stream.
+    const frame=surface.getContext('2d').getImageData(0,0,surface.width,surface.height);
+    return readPhoto(video,{frame,calibration:{...result.calibration,sameFrame:true}});
+   }
    if(!phone())boardLock=result.calibration;
    if(phase==='setup')return closeCamera();
    if(review?.recovering)return readPhoto(video);
-   frameStatus(phone()?L('Klar til foto','Ready to take a photo'):L('Hele brættet er i billedet.','The whole board is in view.'),'ok');
+   frameStatus(L('Hele brættet er i billedet.','The whole board is in view.'),'ok');
   }
-  scheduleMonitor();
+  scheduleMonitor(started==='capture'?100:320);
  }catch{
   if(token===camEpoch&&phase===started)cameraFailure(L('Brættet kunne ikke kontrolleres i denne browser.','This browser could not check the board.'));
  }
@@ -302,8 +336,17 @@ $('camHand').onclick=()=>{
  if(!phone())return disableCamera();
  stopCam();writeMove();
 };
-$('pickImage').onclick=()=>$('photoFile').click();
-$('nativeShot').onclick=()=>$('nativeFile').click();
+function choosePhoto(id){
+ if(phone()&&phase==='capture'){
+  // Stop auto-capture before opening the picker. The system camera
+  // needs exclusive use of the lens, even on browsers that stay visible.
+  camEpoch++;clearTimeout(monitorTimer);releaseStream();releaseReader();
+  cameraSettings();
+ }
+ $(id).click();
+}
+$('pickImage').onclick=()=>choosePhoto('photoFile');
+$('nativeShot').onclick=()=>choosePhoto('nativeFile');
 $('nativeFile').onchange=$('photoFile').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;
  e.target.value='';
@@ -315,7 +358,7 @@ $('nativeFile').onchange=$('photoFile').onchange=async e=>{
   if(token===camEpoch&&cameraDialog.open)frameStatus(L('Fotoet kunne ikke åbnes. Vælg JPEG eller PNG.','Unable to open the photo. Choose JPEG or PNG.'),'warn');
  }finally{URL.revokeObjectURL(url)}
 };
-$('camNow').onclick=()=>readPhoto(video);
+$('camNow').onclick=()=>{if(cameraDialog.open&&stream)readPhoto(video)};
 $('startCam').onclick=startCamera;
 $('scan').onclick=event=>{
  // A double-click on Afslut Tur must not confirm a fast reading.
@@ -327,7 +370,7 @@ $('scan').onclick=event=>{
  return stream?readPhoto(video):cameraSettings();
 };
 
-async function readPhoto(media){
+async function readPhoto(media,photo){
  if(counting||phase==='reading'||!cameraEnabled())return;
  hideTurnNotice();
  if(media===video&&(!liveStream()||video.readyState<2||video.paused))
@@ -341,13 +384,17 @@ async function readPhoto(media){
   // processFrame copies the pixels before returning its promise. A phone
   // needs no live camera while the worker reads the captured image.
   const desktop=media===video&&!phone();
-  const task=desktop?readBurst(previous,token):processFrame(media,previous);
+  const task=desktop?readBurst(previous,token):processFrame(media,previous,[],undefined,photo);
   if(phone())releaseStream();
   const result=await task;
   if(token!==camEpoch||phase!=='reading')return;
   if(result.reason==='disagreement')return retryMove(L('Kameraet aflæste forskellige træk.','The camera read different moves.'));
-  if(phone()&&!result.ready)return retryMove(L('Vis hele brættet, og tag et nyt foto.','Fit all four corners in the picture and take another photo.'));
-  if(media===video&&!result.ready)return recoverBoard(result);
+  // A single photo can show all 225 playable centres even if a border
+  // is clipped or obscured. Never propose a move with missing squares.
+  if(phone()&&!result.ready&&(!result.views||result.cells?.length!==225||
+     result.cells.some(c=>c.flags.includes('centre_outside'))))
+   return retryMove(L('Brættet kunne ikke aflæses. Prøv et nyt foto.','Couldn’t read the board. Try another photo.'));
+  if(desktop&&!result.ready)return recoverBoard(result);
   if(!result.detected)return retryMove(L('Gitteret blev ikke fundet. Prøv et andet foto.','Grid not found. Try another photo.'));
   if(desktop)boardLock=result.calibration;
   reviewPhoto(result);
@@ -380,10 +427,9 @@ function proposedMove(view,previous,guesses){
  return choices.sort((a,b)=>b.coords.length-a.coords.length)[0]||
   {error:L('De nye brikker danner ikke ét sammenhængende træk.','The new tiles do not form one connected move.')};
 }
-function reviewPhoto({selected,views,guesses,ready,ambiguous}){
+function reviewPhoto({selected,views,guesses,ready,ambiguous,texture}){
  beginReview(false);
- // Keep just the letter readings and warnings, without the camera pixels.
- review.result={selected,views,guesses,ready,ambiguous};
+ review.result={selected,views,guesses,ready,ambiguous,texture};
  review.rotation=selected;review.omitted=new Set();
  chooseReading();
 }
@@ -406,9 +452,11 @@ function leaveReview(resume){
 }
 function chooseReading(){
  const {result,rotation,omitted}=review,view=result.views[rotation],cells={...view.cells};
+ const suppressed=view.suppressed;
+ if(suppressed&&review.restored)cells[suppressed.p]=suppressed.letter;
  for(const i of omitted)delete cells[i];
  // A blank suggestion depends on the entire original reading.
- const guesses=rotation===result.selected&&!omitted.size?result.guesses:{};
+ const guesses=rotation===result.selected&&!omitted.size&&!review.restored?result.guesses:{};
  if(view.inferred!==undefined&&!guesses[view.inferred])delete cells[view.inferred];
  const move=proposedMove({...view,cells},board,guesses);
  const fresh=Object.keys(cells).map(Number).filter(i=>!board[i]);
@@ -418,6 +466,7 @@ function chooseReading(){
   hints.push(L('Tidligere brikker er bevaret, selv om nogle ikke kunne genkendes.','Previously confirmed tiles were kept where the photo was unclear.'));
  if(result.ambiguous)hints.push(L('Tjek læseretningen.','Check the reading direction.'));
  if(omitted.size)hints.push(L('Udeladt: ','Omitted · ')+[...omitted].map(pos).join(', ')+'.');
+ if(suppressed&&!review.restored)hints.push(L('Udeladt: ','Omitted · ')+pos(suppressed.p)+'.');
  const doubtful=view.uncertain.filter(i=>!board[i]&&!omitted.has(i));
  if(doubtful.length)hints.push(L('Tjek især ','Check ')+doubtful.map(pos).join(', ')+'.');
  if(Object.keys(guesses).length)hints.push(L('Tjek de foreslåede bogstaver på blanke brikker.','Check the suggested letters on blank tiles.'));
@@ -481,9 +530,10 @@ function renderCameraTurn(valid){
  $('editRead').hidden=!review.result||!!review.message;
  $('clearRead').hidden=!review.editing||!word.value||manual;
  $('rotateRead').hidden=!review.result;
- $('restoreRead').hidden=!review.omitted?.size;
+ const autoOmitted=review.result?.views[review.rotation]?.suppressed&&!review.restored;
+ $('restoreRead').hidden=!review.omitted?.size&&!autoOmitted;
  $('writeRead').hidden=!review.message;
- $('reviewTools').hidden=!(review.message||review.result&&(phone()||review.editing||review.result.ambiguous||review.omitted.size));
+ $('reviewTools').hidden=!(review.message||review.result&&(phone()||review.editing||review.result.ambiguous||review.omitted.size||autoOmitted));
  $('proposal').textContent=review.message||(valid?'':!manual&&word.value.includes('?')?
   L('Tryk på ? og skriv bogstavet.','Tap ? and enter the letter.'):draft.error||'');
 }
@@ -501,8 +551,11 @@ function writeMove(){
 }
 $('editRead').onclick=startCorrection;
 $('writeRead').onclick=writeMove;
-$('rotateRead').onclick=()=>{review.rotation=(review.rotation+1)%4;review.omitted.clear();chooseReading()};
-$('restoreRead').onclick=()=>{review.omitted.clear();chooseReading()};
+$('rotateRead').onclick=()=>{review.rotation=(review.rotation+1)%4;review.restored=false;review.omitted.clear();chooseReading()};
+$('restoreRead').onclick=()=>{
+ if(review.result.views[review.rotation].suppressed)review.restored=true;
+ review.omitted.clear();chooseReading();
+};
 $('retryRead').onclick=()=>phone()?startCamera():stream?readPhoto(video):cameraSettings();
 $('cancelRead').onclick=()=>{leaveReview(true);resetDraft();$('scan').focus()};
 

@@ -191,6 +191,27 @@ function ringContrast(gray,p,k,level){
  });
  return mean(contrast.sort((a,b)=>b-a).slice(0,2));
 }
+// On Danish tiles A has a narrow 1, Å has a broader 4. In glare an
+// isolated patch of ink in the point-value corner can corroborate a
+// weak ring. Sample relative to the fitted letter, rejecting long edges.
+function printedRing(t,k,signal){
+ if(t.level<250||!(signal>0))return false;
+ const {x,y}=t.ranks[k][0],pixels=rotatePixels(t.pixels,64,k);
+ const contrast=t.level-t.low;
+ const washed=contrast<100;
+ if(signal<(washed?1.5:10))return false;
+ let strongest=0,offset;
+ const line=(i,d)=>(pixels[i-d]+pixels[i]+pixels[i+d])/3;
+ for(let v=y+28;v<Math.min(59,y+38);v++)for(let u=x+28;u<Math.min(60,x+38);u++){
+  const i=v*64+u;
+  const surround=Math.min(line(i-4,64),line(i+4,64),line(i-320,1),line(i+320,1));
+  const ink=surround-(line(i-64,1)+line(i,1)+line(i+64,1))/3;
+  if(ink>strongest){strongest=ink;offset=u-x}
+ }
+ // A narrow 1 can peak just inside the fitted glyph window. Require
+ // ink outside its right edge, separated from both the A and the rim.
+ return offset>32&&strongest>Math.max(7,contrast*(washed ? .09 : .36));
+}
 function patch(gray,p,n=64){
  const first=(48+48*Math.floor(p/15)-n/2)*768+48+48*(p%15)-n/2;
  const out=new Float32Array(n*n);
@@ -440,6 +461,21 @@ function matchHistory(tiles,previous,ink){
  return {k,cells:tiles.map(t=>previous[rotateCell(t.p,k)]),level:median(hits.map(a=>a.t.level))};
 }
 
+// Companion frames already have a fitted grid. Only a few footprint
+// samples need full-resolution luma, so avoid converting the entire image.
+// Round each source pixel before interpolation, just as luminance() does.
+function surfaceLight(frame,x,y){
+ const {width:w,height:h,data,gray}=frame;
+ if(gray){
+  const light=sample(gray,w,h,x,y);
+  return frame.inverted?255-light:light;
+ }
+ x=clip(x,0,w-1.001);y=clip(y,0,h-1.001);
+ const u=x|0,v=y|0,a=x-u,b=y-v,i=(v*w+u)*4,j=i+w*4;
+ const luma=p=>(4899*data[p]+9617*data[p+1]+1868*data[p+2]+8192)>>14;
+ return (luma(i)*(1-a)+luma(i+4)*a)*(1-b)+(luma(j)*(1-a)+luma(j+4)*a)*b;
+}
+
 function readFaces(frame,{m},english=false,geometry,previous={}){
  bank??=makeBank();
  const coeff=geometry?.coeff??surfaceFit(frame,m),plane=geometry?.plane??facePlane(m);
@@ -479,8 +515,7 @@ function readFaces(frame,{m},english=false,geometry,previous={}){
   const u=x+dot(coeff[0],b),v=y+dot(coeff[1],b);
   return median(range(25,i=>{
    const [sx,sy]=project(m,u+(i%5-2)*.10,v+(Math.floor(i/5)-2)*.10);
-   const light=sample(frame.gray,frame.width,frame.height,sx,sy);
-   return frame.inverted?255-light:light;
+   return surfaceLight(frame,sx,sy);
   }));
  };
  detectBlanks(tiles,grazing?footprint:null,
@@ -521,6 +556,7 @@ function readFaces(frame,{m},english=false,geometry,previous={}){
  // stay on the saved board when the player rotates the suggestion.
  if(aligned)for(const t of placed)if(!t.fixed&&!t.blank)
   coarse(t.ink,english,quick,undefined,t.ranks);
+ const alternatives={};
  const views=range(4,k=>{
   const cells={},blanks=[],uncertain=[],bridges=[],verified=[];
   for(const t of placed){
@@ -539,18 +575,32 @@ function readFaces(frame,{m},english=false,geometry,previous={}){
    const guess=k===best&&(doubt||c==='A')?readGlyph(t,k,english):null;
    if(guess?.probability>=.72)c=guess.letter;
    else if(k===best&&doubt&&'BEHI'.includes(c))c=checkStrokes(t,k,c);
+   if(k===best&&grazing&&!previous[p]&&t.level>=247&&t.low>t.level*.53&&
+      first.score>=.78&&c!=='?'&&c!=='Å'){
+    const glare=glareGlyph(t,k,c,english);
+    if(glare.letter!==c){c=glare.letter;doubt=true}
+    if(glare.alternatives?.length)alternatives[p]=glare.alternatives;
+   }
    if(!english&&c==='A'){
     const signal=ringContrast(gray,t.p,k,t.level);
     // On a shifted or tilted tile the rim can resemble the ring. A
     // clear template and classifier agreement outweigh this edge cue.
     const plain=guess?.letter==='A'&&guess.probability>=.9;
     const clear=plain&&first.score>.9&&first.score-second.score>.06;
-    if(!clear&&signal>=(plain&&t.level>=250?22:16))c='Å';
+    // Weak score evidence needs corroboration in a desktop burst.
+    // Single photos retain the stricter direct ring test.
+    const ring=geometry?.burst&&grazing&&k===best&&printedRing(t,k,signal);
+    if(ring||(!clear&&signal>=(plain&&t.level>=250?22:16)))c='Å';
+    if(ring)doubt=true;
     if(signal===null||signal>=10)doubt=true;
    }
    cells[p]=c;if(doubt)uncertain.push(p);
   }
   return {cells,blanks,uncertain,bridges,verified};
  });
- return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous};
+ const samples=geometry?.burst?boardTexture(gray):undefined;
+ const washed=geometry?.reference?tiles.filter(t=>
+  !t.bare&&t.flat&&t.low>=247&&t.level>=250&&t.edge>=.75*t.level&&
+  t.peak<.68&&footprint(t.p)>=246).map(t=>t.p):undefined;
+ return {preview:preview.data,coeff,plane,best:placed.length?best:null,views,ambiguous,samples,washed,alternatives};
 }

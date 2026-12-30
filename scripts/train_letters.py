@@ -1,10 +1,12 @@
 """Train the offline reader on generated examples of the bundled DM Sans masks.
 
-Only needed to regenerate assets/tile-cnn.bin. The Python build and browser
+Run with --glare for the optional second opinion on washed-out letters.
+Only needed to regenerate the two CNN assets. The Python build and browser
 do not need the training libraries. Reference run uses CPU PyTorch 2.10.0,
 NumPy 2.3.5 and Python 3.12. This script reads no camera data.
 """
 
+import argparse
 from pathlib import Path
 import numpy as np
 import torch
@@ -31,7 +33,7 @@ def noise(n):
     return torch.randn(n, 1, 1)
 
 
-def samples(n):
+def samples(n, glare=False):
     def rnd(lo=0.0, hi=1.0):
         return torch.rand(n, 1, 1) * (hi - lo) + lo
 
@@ -80,6 +82,27 @@ def samples(n):
     glyph = (
         bluraxis(torch.where(vert, b, a)) @ glyph @ bluraxis(torch.where(vert, a, b))
     )
+    if glare:
+        # A webcam at table height may have only 3–10 sensor rows
+        # across the print. Sample those rows *before* clipping, then
+        # interpolate back to the grid, with a different phase each time.
+        pitch = rnd(1.6, 5.4)
+        phase = rnd(-0.5, 0.5)
+        uv = torch.stack([x.expand(n, 32, 32), ((y + phase) * pitch).expand(n, 32, 32)], -1)
+        glyph = torch.where(vert, glyph, glyph.transpose(1, 2))
+        sensor = F.grid_sample(glyph[:, None], uv / 16, align_corners=False)[:, 0]
+        peak = sensor.amax((1, 2), keepdim=True).clamp_min(0.01)
+        ink = sensor / peak + noise(n) * x * 0.002
+        # Some horizontal bars disappear almost entirely. Simulate
+        # highlight rolloff, camera noise and a slight post-capture blur.
+        cutoff = rnd(0.08, 0.63)
+        ink = (ink - cutoff).clamp_min(0) + ink * rnd(0.01, 0.16)
+        ink = ink + torch.randn_like(ink) * rnd(0.002, 0.035)
+        uv = torch.stack([x.expand(n, 32, 32), (y / pitch - phase).expand(n, 32, 32)], -1)
+        glyph = F.grid_sample(ink[:, None], uv / 16, align_corners=False)[:, 0]
+        glyph = torch.where(vert, glyph, glyph.transpose(1, 2))
+        glyph = glyph + torch.randn_like(glyph) * rnd(0.001, 0.017)
+        return norm(F.avg_pool2d(glyph[:, None], 2)), letters
     # Exposure clipping, directional light and noise.
     glyph = glyph / glyph.amax((1, 2), keepdim=True).clamp_min(0.01)
     glyph = glyph + noise(n) * x * 0.003 + noise(n) * y * 0.003
@@ -111,7 +134,7 @@ def model():
     )
 
 
-def train(end=3200, n=128):
+def train(end=3200, n=128, glare=False):
     net = model()
     opt = torch.optim.AdamW(net.parameters(), lr=0.004)
     sched = torch.optim.lr_scheduler.OneCycleLR(
@@ -119,7 +142,7 @@ def train(end=3200, n=128):
     )
     start = time.monotonic()
     for i in range(1, end + 1):
-        a, b = samples(n)
+        a, b = samples(n, glare)
         opt.zero_grad()
         out = net(a)
         loss = F.cross_entropy(out, b, label_smoothing=0.02)
@@ -138,7 +161,7 @@ def train(end=3200, n=128):
 
 
 @torch.no_grad()
-def export(net):
+def export(net, filename="tile-cnn.bin"):
     # Fold BN into each convolution. Store one float32 scale per output
     # channel, followed by float32 biases and signed byte weights (OIHW).
     data = bytearray()
@@ -152,8 +175,13 @@ def export(net):
         data.extend(scale.numpy().astype("<f4").tobytes())
         data.extend(layer.bias.numpy().astype("<f4").tobytes())
         data.extend((w / scale[:, None]).round().to(torch.int8).numpy().tobytes())
-    (ROOT / "assets/tile-cnn.bin").write_bytes(data)
+    (ROOT / "assets" / filename).write_bytes(data)
 
 
 if __name__ == "__main__":
-    export(train())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--glare", action="store_true")
+    if parser.parse_args().glare:
+        export(train(4500, glare=True), "glare-cnn.bin")
+    else:
+        export(train())

@@ -8,7 +8,7 @@ Open [index.html](index.html) in a browser. The page contains the application, f
 
 - **Timer** — On a phone, tap the timer card to start, pause or resume. On desktop, use the clock control. In camera mode, hover over the timer or focus it with the keyboard.
 - **Manual entry** — Select a square and type on desktop. On a phone, end the turn to open the board, then tap or drag letters from the tile keyboard.
-- **Camera entry** — End the turn to scan the board. On desktop the reader tracks the grid, checks for movement inside it and compares complete moves across successive camera frames. It finds the grid again automatically if the board moves. On a phone, align the board with the guide and take a photo. Review the proposed tiles, correct any mistakes and confirm to score.
+- **Camera entry** — End the turn to scan the board. On desktop the reader tracks the grid, checks for movement inside it and compares complete moves across successive camera frames. It finds the grid again automatically if the board moves. On a phone, the full-screen camera takes a photo as soon as the board is steady. You can also tap the shutter at any time, use the phone’s camera app or select a saved photo. Review the proposed tiles, correct any mistakes and confirm to score.
 - **Challenges** — Select the challenger, check the words using the linked dictionaries and enter the ruling. Those links require internet access and may include the word being checked.
 - **Finish or restart** — The flag opens final score adjustments. The plus sign starts new game setup. Confirming setup replaces the previous game.
 
@@ -38,7 +38,7 @@ After building, run `node --test tests/camera.cjs` with Node.js 20 or newer to t
 
 The temporary recorder lives in `src/debug/`. Run `python3 build.py --no-camera-debug` for a standalone build without it. To retire it for subsequent builds, set `CAMERA_DEBUG = False` in `build.py` and rebuild. The build will then work without the entire `src/debug/` directory.
 
-With Playwright and Chromium available, run `node --test tests/review.cjs tests/debug.cjs` to test keyboard confirmation after removing a stray tile, camera capture, storage, ZIP integrity and deletion in the browser. Set `CHROMIUM_PATH` to use an existing Chromium executable. These optional tests use generated inputs and Python's standard ZIP reader.
+With Playwright and Chromium available, run `node --test tests/*.cjs` for the whole suite, including exposure control, board comparison, keyboard review, camera capture, storage, ZIP integrity and deletion. Set `CHROMIUM_PATH` to use an existing Chromium executable. These tests use generated inputs and Python's standard ZIP reader.
 
 ### Timing desktop camera scans
 
@@ -49,13 +49,17 @@ node scripts/benchmark_camera.cjs /path/to/log /path/to/previous.html > /tmp/pre
 node scripts/benchmark_camera.cjs /path/to/log index.html > /tmp/current.json
 ```
 
-By default the benchmark uses three-frame desktop bursts for confirmed turns. Add `--all` to include rejected attempts, retries and later reversals. Each burst starts with its recorded board and camera calibration. The browser decodes the saved images before starting the timer, then runs the Scan button, frame spacing, canvas readback, workers and review logic. Automatic retries are measured as separate bursts. These timings exclude the real camera, JPEG logging, user actions and painting the next screen. They depend on the machine and browser.
+By default the benchmark uses three-frame desktop bursts for confirmed turns. Add `--all` to include rejected attempts, retries and later reversals. Each burst starts with its recorded board and camera calibration. The browser decodes the saved images before starting the timer, then runs the Scan button, frame spacing, canvas readback, workers and review logic. After timing a confirmed move, the benchmark uses the accepted positions and rotation to save a visual reference for the next turn. Automatic retries are measured as separate bursts. These timings exclude the real camera, JPEG logging, user actions and painting the next screen. They depend on the machine and browser.
 
 The JSON includes timings, decisions, new squares and blank guesses. Compare these as well as the median and slowest scans. The log may include corrections and challenge outcomes, so check differences against the photos. The script serves files only to the local test browser. Keep the extracted game and reports private.
 
 ### Camera recognition
 
-The reader locates glyphs with templates and uses a small convolutional network for ambiguous letters. Both run in the local worker. The model weights in `assets/tile-cnn.bin` are already included in the build.
+The phone preview shows the entire image. Two steady grid detections trigger one scan of the exact frame that passed the second check. The camera stops before letter recognition and the player still confirms the score. Manual photos skip the stability check. When a border is clipped, the phone can still offer an editable reading if the grid was detected and all 225 square centres are visible.
+
+The reader locates glyphs with templates and uses a small convolutional network for ambiguous letters. A second network specialises in strokes lost to glare and foreshortening. Both run in the local worker. The build includes the weights in `assets/tile-cnn.bin` and `assets/glare-cnn.bin`.
+
+On supported live cameras the app meters the detected board during framing and between desktop turns. Two consistent readings can trigger a small exposure adjustment. The app preserves automatic mode, uses exposure time only on cameras already in manual mode and backs off if the browser rejects or ignores a request. The software checks work independently of camera controls.
 
 The grid gives the board coordinates. A second pass starts at H8 on the opening move or next to confirmed tiles on later turns. It checks displaced and tilted faces individually and accepts additional letters only when the templates and classifier agree and the result fits a single straight play of at most seven new tiles. Confirmed tile letters and scores come from the game history.
 
@@ -67,9 +71,11 @@ On multicore browsers, the camera worker can use a second local worker to read o
 
 For each frame the reader checks the saved letters against the image in all four orientations. Strong agreement lets it verify previously scored tiles directly and focus the full letter search on possible new plays. Uncertain orientations fall back to the wider search. When clear new letters establish a legal line, a shadow elsewhere cannot add an unrelated tile. Debug readings list the verified prior cells and whether the second worker contributed.
 
-In Danish, a clearly recognised letter isolated by one overexposed tile can also lead to a blank suggestion. The missing square needs visual support, a remaining blank and a unique letter that fits both crossing words in the offline dictionary. The suggestion appears as an editable zero-point tile in the normal review. Dictionary lookups never rewrite printed letters. English games keep the visual and placement checks without the Danish lookup.
+After confirmation, the desktop reader keeps a 12 × 12 grayscale sample per square in memory (32,400 bytes). This reference covers only the playing grid, stays out of saved games and clears when the camera stops or a successful challenge reverses a move. An uncertain mark on an unchanged square can be set aside if removing it leaves exactly one legal placement. You can restore the tile in review. A newly covered square at the end of a word can be offered as a zero-point blank when the board and tile surfaces agree. You still choose its letter if the reading is ambiguous.
 
-To retrain the model, use `python3 scripts/train_letters.py` with NumPy and CPU PyTorch, then rebuild and test. Training uses the bundled DM Sans masks, synthetic lighting, blur, noise, and examples of non-letter patterns. It reads no camera photos. See the script for the reference library versions.
+In Danish, a clearly recognised letter isolated by one overexposed tile can also lead to a blank suggestion. The missing square needs visual support, a remaining blank and a unique letter that fits both crossing words in the offline dictionary. For one ambiguous printed tile, the reader can choose a visually supported alternative when only that reading fits all words through the tile. The tile stays marked for review. Confirmed letters never change. English games keep the visual and placement checks without the Danish lookup.
+
+To retrain the models, run `python3 scripts/train_letters.py` and `python3 scripts/train_letters.py --glare` with NumPy and CPU PyTorch, then rebuild and test. Training uses the bundled DM Sans masks, synthetic lighting, blur, noise and examples of non-letter patterns. It reads no camera photos. See the script for the reference library versions.
 
 | Path | Contents |
 | --- | --- |

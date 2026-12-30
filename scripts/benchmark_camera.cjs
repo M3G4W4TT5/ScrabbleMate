@@ -32,6 +32,9 @@ async function prepare(page){
  await page.evaluate(()=>{
   if(modal.open)modal.close();
   s.cfg.mode='camera';s.cfg.cameraOff=false;s.sound=false;
+  // A real camera keeps streaming after a failed scan. The replay has
+  // exactly three frames and no video between recorded bursts.
+  scheduleMonitor=()=>{};
   stream={active:true,getVideoTracks:()=>[{readyState:'live'}],getTracks:()=>[]};
   const replay=window.replay={};
   Object.defineProperties(video,{paused:{value:false},readyState:{value:4},
@@ -60,7 +63,7 @@ async function prepare(page){
 }
 
 async function measure(scan){
- const {attempt,boardBefore,tiles,width,height,frames,lock}=scan;
+ const {attempt,boardBefore,tiles,width,height,frames,lock,accepted}=scan;
  if(reviewing())leaveReview(false);
  stopRecovery();resetDraft();
  const previous={};
@@ -88,6 +91,14 @@ async function measure(scan){
  const cells=r.views?.[r.selected]?.cells||{},fresh={};
  for(const [i,c] of Object.entries(cells))if(!previous[i])fresh[pos(+i)]=c;
  const guesses=Object.fromEntries(Object.entries(r.guesses||{}).map(([i,c])=>[pos(+i),c]));
+ // Only after measuring, mirror the acceptance of the recorded move.
+ // Neither the running reader nor retries see the answer for this turn.
+ if(accepted&&typeof rememberBoard==='function'){
+  const added=Object.fromEntries(Object.entries(accepted.added).map(([p,v])=>
+   [(Number(p.slice(1))-1)*15+p.charCodeAt(0)-65,v]));
+  if(review?.result)review.rotation=accepted.rotation??review.rotation;
+  rememberBoard(added);
+ }
  replay.images=[];replay.result=null;replay.done=null;
  return {attempt,ms:end-start,workerMs:replay.received-replay.sent,gridMs:r.gridMs,ocrMs:r.ocrMs,
   compared:r.compared,parallel:r.parallel,decision:r.reason||r.consensus,fresh,guesses,
@@ -104,7 +115,8 @@ async function run(){
    if(s.frames.length!==3||s.frames.some(f=>!f.file))
     throw Error('Expected three saved images at attempt '+s.attempt);
    const {attempt,boardBefore,tiles,width,height,lock}=s;
-   const row=await page.evaluate(measure,{attempt,boardBefore,tiles,width,height,lock,frames:s.frames.map(f=>f.file)});
+   const accepted=outcomes.find(o=>o.attempt===attempt&&o.status==='confirmed');
+   const row=await page.evaluate(measure,{attempt,boardBefore,tiles,width,height,lock,accepted,frames:s.frames.map(f=>f.file)});
    rows.push(row);
    console.error(attempt,Math.round(row.ms)+' ms',row.decision);
   }

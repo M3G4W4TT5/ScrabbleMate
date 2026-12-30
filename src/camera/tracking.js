@@ -1,5 +1,5 @@
-// A desktop camera stays put between turns. Keep only the geometry, never
-// a reference photo. Still images and phone captures always start fresh.
+// Keep the calibration separate from the last accepted move's texture.
+// Still images and phone captures always locate the board from scratch.
 function calibration({width,height},{m,path,gain=1,confidence}){
  return {width,height,m,path,gain,confidence};
 }
@@ -12,11 +12,14 @@ function obscuredEdge(inside){
 function trackedGrid(frame,lock){
  if(!lock||frame.width!==lock.width||frame.height!==lock.height)return;
  const {m,path,gain,confidence}=lock;
- frame.locked=true;
+ // Auto-capture on a phone reuses the exact photo that established
+ // this grid. Use the same perimeter lines as the still-photo reader.
+ frame.locked=!lock.sameFrame;
  frame.inverted=path==='blue-dark';
  frame.gray=luminance(frame);
  if(frame.inverted)frame.gray=frame.gray.map(v=>255-v);
  const fit=evidence(frame,m,gain,path==='dense');
+ if(lock.sameFrame)return {...fit,path,gain,confidence};
  if(Math.min(...fit.support)<.28||Math.min(...fit.counts)<10)return;
  // Tracking omits the perimeter. If the two adjacent lines are weak,
  // re-detect with full edge evidence before declaring the board hidden.

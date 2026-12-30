@@ -66,7 +66,7 @@ function setup(fresh){
    debug?.mode(camera);
    $('enableCam').hidden=camera;
    $('cameraNote').textContent=!camera?T('Lad kameraet aflæse brikkerne, og godkend selv hvert træk.','Scan the tiles with your camera and confirm each move.'):
-    phone()?T('Tag et foto efter hver tur. Kameraet er kun tændt, mens du tager billedet.','Take a photo at the end of each turn. The camera only runs during capture.'):
+    phone()?T('Kameraet tager selv et foto, når brættet er i ro. Du kan også trykke på udløseren.','The camera takes a photo when the board is steady. You can also tap the shutter.'):
     (place?T('Vis hele brættet i næste trin. ','Position the board next. '):'')+T('Kameraet er aktivt under spillet. Billederne behandles på enheden.','The camera stays on during play. Images are processed on this device.');
    $('setupSubmit').innerHTML=(place?T('Placér brættet','Position board'):fresh?T('Gør klar til spil','Start game'):T('Gem indstillinger','Save settings'))+icon('right');
   }
@@ -153,6 +153,7 @@ function challenge(){
   resolved=true;enableAudio();
   const used=duration-s.left,resume=playing||(won&&runningBefore);
   if(won&&reviewing()){leaveReview(false);resetDraft()}
+  if(won)lastBoard=null;
   t.challenge={won,by};save();modal.close();
   playTally(won?who:by,challengeSteps(t,won),()=>{
    refresh();s.left=Math.max(0,duration-used);s.end=resume&&s.left?Date.now()+s.left:0;

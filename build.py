@@ -7,10 +7,10 @@ from pathlib import Path
 
 
 PARTS = ('timing.js', 'language.js', 'placement.js', 'tally.js', 'ui.js',
-         'camera.js', 'touch.js', 'phone.js', 'extra.css', 'phone.css')
+         'exposure.js', 'camera.js', 'touch.js', 'phone.js', 'extra.css', 'phone.css')
 WORKER = ('grid.js', 'dense.js', 'surface.js', 'tracking.js', 'letters.js',
-          'faces.js', 'board.js', 'worker.js')
-DATA = {'masks': 'dm-masks.bin', 'tile-cnn': 'tile-cnn.bin',
+          'faces.js', 'board.js', 'changes.js', 'worker.js')
+DATA = {'masks': 'dm-masks.bin', 'tile-cnn': 'tile-cnn.bin', 'glare-cnn': 'glare-cnn.bin',
         'da-cor': 'da-cor.txt.gz', 'da-frequency': 'da-frequency.txt.gz'}
 FONTS = ('400Regular.woff', '700Bold.woff')
 DEBUG = ('archive.js', 'recorder.js', 'style.css')

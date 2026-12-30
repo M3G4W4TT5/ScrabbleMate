@@ -102,6 +102,26 @@ function lineThrough(cells,p,d){
  return line;
 }
 
+// A single ambiguous new face can be constrained by both the main word
+// and its cross. Never try to turn a whole-board photo into a legal move.
+async function checkAlternatives(view,previous,alternatives){
+ const options=Object.keys(alternatives).map(Number).filter(p=>view.cells[p]&&!previous[p]);
+ if(options.length!==1)return;
+ const fresh=Object.keys(view.cells).map(Number).filter(p=>!previous[p]);
+ if(!oneTurn(fresh,previous)||fresh.some(p=>view.cells[p]==='?'))return;
+ const p=options[0],cells={...view.cells,...previous};
+ const lines=[1,15].map(d=>lineThrough(cells,p,d)).filter(a=>a.length>1);
+ if(!lines.some(line=>line.length>=3))return;
+ const data=await getDictionary();
+ if(!data)return;
+ const valid=c=>lines.every(line=>data.words.has(line.map(i=>i===p?c:cells[i]).join('')));
+ if(valid(cells[p]))return;
+ const candidates=alternatives[p].filter(valid);
+ if(candidates.length!==1)return;
+ view.cells[p]=candidates[0];
+ if(!view.uncertain.includes(p))view.uncertain.push(p);
+}
+
 // A featureless patch alone is not a blank. Consider just one saturated
 // face separating a verified letter from the component containing H8.
 // Both words must uniquely agree, without using the frequency tie-break.

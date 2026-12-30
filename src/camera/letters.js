@@ -1,8 +1,8 @@
 // Small, local classifier for an already located glyph. The template
 // matcher supplies its orientation and window. See scripts/train_letters.py.
-let letterModel;
-function loadLetters(){
- const bytes=Uint8Array.from(atob('@@tile-cnn@@'),c=>c.charCodeAt(0));
+let letterModel,glareModel;
+function loadLetters(glare=false){
+ const bytes=Uint8Array.from(atob(glare?'@@glare-cnn@@':'@@tile-cnn@@'),c=>c.charCodeAt(0));
  const view=new DataView(bytes.buffer);
  let offset=0;
  function floats(count){
@@ -44,7 +44,7 @@ function glyphFeatures(input,n,{weights,bias},pool){
  return output;
 }
 
-function classifyGlyph(pixels,x,y){
+function classifyGlyph(pixels,x,y,glare=false){
  // Pool into 16x16, remove the local exposure and normalise contrast.
  const input=new Float32Array(256);
  for(let i=0;i<256;i++){
@@ -55,7 +55,7 @@ function classifyGlyph(pixels,x,y){
  const scale=Math.sqrt(input.reduce((s,v)=>s+(v-centre)**2,0)/256);
  if(scale<4)return null;
  for(let i=0;i<input.length;i++)input[i]=(input[i]-centre)/scale;
- const [a,b,c,head]=letterModel??=loadLetters();
+ const [a,b,c,head]=glare?(glareModel??=loadLetters(true)):(letterModel??=loadLetters());
  const first=glyphFeatures(input,16,a,true);
  const second=glyphFeatures(first,8,b,true);
  const features=glyphFeatures(second,4,c,false);
@@ -77,4 +77,31 @@ function readGlyph(tile,k,english,scale=1){
  const {x,y}=tile.ranks[k][0];
  const guess=classifyGlyph(rotatePixels(tile.pixels,64,k),scale*x,scale*y);
  if(guess&&(!english||guess.letter<='Z'))return guess;
+}
+
+// Use the specialist only on low-contrast print on clipped tile faces.
+// Most phone images and normal webcam exposures never load these weights.
+function glareGlyph(t,k,c,english){
+ const ranks=t.ranks[k],first=ranks[0],pixels=rotatePixels(t.pixels,64,k);
+ const read=({x,y})=>classifyGlyph(pixels,x,y,true);
+ const vote=read(first);
+ const allowed=v=>v&&(!english||v.letter<='Z');
+ // An I-shaped window can exclude the very foot needed to tell an L
+ // apart. Read a second window centred on the competing L template.
+ if(c==='I'){
+  const alt=ranks.find(r=>ABC[r.j]==='L'&&first.score-r.score<.055);
+  const foot=alt&&read(alt);
+  if(foot?.letter==='L'&&foot.probability>.88)return {letter:'L'};
+ }
+ if(allowed(vote)&&vote.probability>=.70&&
+    (vote.letter!=='I'||c==='I')&&
+    (ranks.some(r=>ABC[r.j]===vote.letter)||vote.probability>=.82))
+  return {letter:vote.letter};
+ // Only closely competing visual candidates are eligible for a Danish
+ // word check. No language-based substitution on normal exposures.
+ if(!english&&c==='I'&&(!vote||vote.probability<.7)){
+  const alternatives=ranks.filter(r=>'TLFE'.includes(ABC[r.j])&&first.score-r.score<.06);
+  return {letter:c,alternatives:alternatives.map(r=>ABC[r.j])};
+ }
+ return {letter:c};
 }

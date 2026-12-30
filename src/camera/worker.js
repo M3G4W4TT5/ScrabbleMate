@@ -47,17 +47,18 @@ function alignReading({views,best},previous){
  }
  return selected;
 }
-// The optional offline lookup is restricted to proposed new blanks.
-// No ordinary letter can be corrected by word frequency.
+// Use the offline lexicon for new blanks and close optical alternatives.
+// Word frequency is never used to change a printed letter.
 let dictionary;
 async function wordData(){
  async function lines(base64){
-  const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
+  const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(base64):Uint8Array.from(atob(base64),c=>c.charCodeAt(0));
   const decoded=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
   return (await new Response(decoded).text()).trim().split('\n');
  }
- const words=new Set(await lines('@@da-cor@@'));
- const counts=new Map((await lines('@@da-frequency@@')).map(line=>line.split(/\s+/)));
+ const [entries,frequencies]=await Promise.all([lines('@@da-cor@@'),lines('@@da-frequency@@')]);
+ const words=new Set(entries);
+ const counts=new Map(frequencies.map(line=>line.split(/\s+/)));
  return {words,counts};
 }
 async function getDictionary(){
@@ -118,10 +119,14 @@ function parallelFaces(frame,m,previous,english,geometry){
   try{helper.postMessage({frame,m,previous,english,geometry})}catch{finish(null)}
  });
 }
-async function readPosition(frame,fit,previous,english,usedBlanks,geometry,parallel){
+async function readPosition(frame,fit,previous,english,usedBlanks,geometry,parallel,reference){
  const reading=parallel||readFaces(frame,fit,english,geometry,previous);
  const selected=alignReading(reading,previous);
  const view=reading.views[selected];
+ compareBoard(reading,selected,previous,reference,usedBlanks);
+ if(!english&&selected===reading.best&&!reading.ambiguous)
+  await checkAlternatives(view,previous,reading.alternatives);
+ delete reading.alternatives;
  const guesses=english?{}:await inferBlanks(view,previous);
  if(!english){
   const letter=await bridgeBlank(view,previous,usedBlanks);
@@ -129,7 +134,7 @@ async function readPosition(frame,fit,previous,english,usedBlanks,geometry,paral
  }
  return {...reading,selected,guesses};
 }
-async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0,trace){
+async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=null,companions=[],usedBlanks=0,trace,reference){
  const start=performance.now(),tracked=trackedGrid(frame,lock);
  const fit=tracked||locate(frame,english),grid=describeGrid(frame,fit);
  if(grid.ready)grid.calibration=calibration(frame,fit);
@@ -144,7 +149,7 @@ async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=nu
   trace.push({status:sample===frame||steady.includes(sample)?'unused':'motion'});
  if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
  async function read(sample,geometry,parallel){
-  const result=await readPosition(sample,fit,previous,english,usedBlanks,geometry,parallel);
+  const result=await readPosition(sample,fit,previous,english,usedBlanks,geometry,parallel,reference);
   if(trace){
    const {selected,views,guesses,ambiguous}=result;
    trace[sample===frame?companions.length:companions.indexOf(sample)]=
@@ -156,34 +161,30 @@ async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=nu
  if(steady.length){
   // All stable frames use the same physical grid. Only the transform is
   // shared. Read letters and blanks from each frame's own pixels.
-  const geometry={coeff:surfaceFit(frame,fit.m),plane:facePlane(fit.m)};
+  const geometry={coeff:surfaceFit(frame,fit.m),plane:facePlane(fit.m),burst:true,reference:!!reference};
   const companion=parallelFaces(steady[0],fit.m,previous,english,geometry);
   reading=await compareMoves([frame,...steady],async(sample,index)=>{
    // Spend the full template search on the deciding frame when the two
    // newest readings could not establish a complete move.
    const parallel=index===1&&await companion;
    if(index===1)grid.parallel=!!parallel;
-   if(index&&!parallel){
-    sample.gray=luminance(sample);
-    sample.inverted=false; // footprint() needs the original brightness
-   }
    return read(sample,{...geometry,full:index===2},parallel);
   },previous,english,usedBlanks);
  }else reading=await read(frame);
- return {...grid,...reading,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
+ const texture=reading.samples?{samples:reading.samples,shift:reading.plane.shift}:undefined;
+ delete reading.washed;
+ return {...grid,...reading,texture,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks,trace,m,geometry}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks,trace,m,geometry,reference}})=>{
  try{
   if(geometry){
-   frame.gray=luminance(frame);
-   frame.inverted=false;
    const result=readFaces(frame,{m},english,geometry,previous);
    delete result.preview;
    self.postMessage({result});
    return;
   }
-  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks,trace);
-  // The review UI only needs the grid, proposed letters and diagnostics.
+  const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks,trace,reference);
+  // Keep the small in-memory board reference, never the full raster.
   delete result.preview;
   self.postMessage({id,result});
   // Use the time between a successful framing check and the first move.

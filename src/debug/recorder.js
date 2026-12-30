@@ -61,6 +61,7 @@ function reading({view,selected,guesses,ambiguous},before){
   direction:raw?(dir===1?'across':'down'):undefined,error,
   cells:squares(view.cells),uncertain:view.uncertain.map(pos),blanks:view.blanks.map(pos),
   verified:(view.verified||[]).map(pos),
+  suppressed:view.suppressed?{square:pos(view.suppressed.p),letter:view.suppressed.letter}:undefined,
   guesses:squares(guesses),inferred:view.inferred===undefined?undefined:pos(view.inferred),
   blankOffsets:marked};
 }
@@ -117,6 +118,12 @@ function capture(media,frame,companions,lock){
   at:new Date().toISOString(),language:locale,tiles:s.cfg.count,readerVersion,
   source:media!==video?'photo':phone()?'phone':'desktop',
   width:frame.width,height:frame.height,lock,boardBefore:squares(before)};
+ if(media===video){
+  if(meter){
+   const {key,start,current,disabled,last}=meter;
+   meta.exposure={key,start,current,disabled:!!disabled,last};
+  }else meta.exposure={key:null};
+ }
  const images=[...companions,frame].map(jpeg);
  return result=>{
   const task=(async()=>{

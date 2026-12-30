@@ -66,6 +66,17 @@ test('a moving obstruction on the board blocks a read',async()=>{
  assert.equal(result.views,undefined);
 });
 
+test('a frozen phone photo keeps the same perimeter evidence as a still',async()=>{
+ const direct=await worker.analyseFrame(board(),{},true);
+ const frozen=board();
+ const automatic=await worker.analyseFrame(frozen,{},true,false,{...direct.calibration,sameFrame:true});
+ assert.equal(automatic.ready,true);
+ assert.equal(automatic.tracked,true);
+ assert.equal(frozen.locked,false);
+ assert.deepEqual(automatic.coeff,direct.coeff);
+ assert.deepEqual(automatic.views,direct.views);
+});
+
 test('a visible outer edge can confirm a tracked board with faded inner lines',async()=>{
  const lock=(await worker.analyseFrame(board())).calibration;
  const frame=await worker.analyseFrame(board({faded:true}),null,false,false,lock);

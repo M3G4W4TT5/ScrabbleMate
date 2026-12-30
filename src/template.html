@@ -236,10 +236,6 @@ h2{font-size:17px}
  <div id="framing">
   <div id="cameraView">
    <video id="liveBoard" muted autoplay playsinline aria-label="Direkte kamerabillede af brættet"></video>
-   <svg id="captureGuide" aria-hidden="true" viewBox="0 0 100 100" fill="none" stroke="white" stroke-width="1.25" stroke-linecap="round">
-    <path d="M1 17V1H17 M83 1H99V17 M99 83V99H83 M17 99H1V83"/>
-    <path d="M47 50H53 M50 47V53" stroke-width=".6"/>
-   </svg>
    <svg id="cameraOutline" aria-hidden="true" preserveAspectRatio="none"><path id="detectedGuides" vector-effect="non-scaling-stroke"/><polygon id="detectedOutline" vector-effect="non-scaling-stroke"/></svg>
    <div id="cameraPlaceholder" data-icon="camera"></div>
   </div>
@@ -261,6 +257,8 @@ h2{font-size:17px}
 'use strict';
 const $=id=>document.getElementById(id);
 const paths={
+external:'<path d="M5 19 19 5M6 5h13v13"/>',
+photo:'<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m5 19 5-5 3 3 4-5 4 5"/>',
 rotate:'<path d="M22 11A10 10 0 0 0 5 5L2 8m0-6v6h6"/><path d="m6 15 6-6 7 7-6 6z"/>',
 zoomIn:'<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6M10 7v6"/>',
 zoomOut:'<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6"/>',
@@ -502,6 +500,7 @@ function commit(pass){
  const t=pass?{points:0,added:{},label:'Pas'}:{points:draft.points,added:draft.added,label:manual?'Manuelt':draft.words.map(w=>w.name).join(' + ')+(draft.bonus?' (+50)':'')};
  t.words=pass?[]:draft.words.map(w=>w.name);t.before=left();t.input=pass?null:{selected,dir,blank,manual,raw:word.value};
  cameraDebug?.recordTurn(t,review);
+ rememberBoard(t.added);
  if(review)leaveReview(false);
  const who=turn(),steps=pass?[]:draft.steps||[];
  // Persist once, before the first animation frame. A reload cannot duplicate
@@ -562,6 +561,7 @@ function undo(){
  if(reviewing())leaveReview(false);
  hideTurnNotice();
  const t=s.turns.pop();
+ lastBoard=null;
  cameraDebug?.undoTurn();
  s.end=0;s.left=t.before;resetDraft();
  if(t.input){const a=t.input;selected=a.selected;dir=a.dir;changeMode(a.manual);blank=a.blank;word.value=a.raw;chosen=true;caret=a.raw.length}
@@ -578,6 +578,7 @@ $('finishBtn').onclick=finish;
 $('newGameBtn').onclick=newGame;
 @@vision.js@@
 function canvas(w,h){let c=document.createElement('canvas');c.width=w;c.height=h;return c}
+@@exposure.js@@
 @@camera.js@@
 @@touch.js@@
 @@phone.js@@
