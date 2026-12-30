@@ -1,7 +1,7 @@
 let stream=null,camEpoch=0;
 const video=$('liveBoard'),cameraDialog=$('cameraDialog');
 const cameraEnabled=()=>s.cfg.mode==='camera'&&!s.final;
-let reader=null,jobNumber=0,monitorTimer=0,phase='off',runningBefore=false;
+let reader=null,readerURL=null,jobNumber=0,monitorTimer=0,phase='off',runningBefore=false;
 let lastFrameTime=-1,stalledSince=0;
 const liveStream=()=>stream?.active&&stream.getVideoTracks().some(t=>t.readyState==='live');
 const jobs=new Map();
@@ -22,22 +22,28 @@ function observeBoard(sample){
 }
 function releaseReader(){
  reader?.terminate();reader=null;
+ if(readerURL)URL.revokeObjectURL(readerURL);
+ readerURL=null;
  for(const job of jobs.values())job.reject();
  jobs.clear();
 }
-function captureFrame(media){
+function captureFrame(media,surface){
  const w=media.videoWidth||media.naturalWidth,h=media.videoHeight||media.naturalHeight;
  if(!w||!h)throw Error('frame');
- const scale=Math.min(1,2200/Math.max(w,h)),image=canvas(Math.round(w*scale),Math.round(h*scale));
+ const scale=Math.min(1,2200/Math.max(w,h)),width=Math.round(w*scale),height=Math.round(h*scale);
+ const image=surface||canvas(width,height);
+ if(image.width!==width)image.width=width;
+ if(image.height!==height)image.height=height;
  const context=image.getContext('2d',{willReadFrequently:true});
  context.drawImage(media,0,0,image.width,image.height);
  return context.getImageData(0,0,image.width,image.height);
 }
-function processFrame(media,previous,companions=[]){
- const frame=captureFrame(media);
+function processFrame(media,previous,companions=[],surface){
+ const frame=captureFrame(media,surface);
  if(!reader){
-  const url=URL.createObjectURL(new Blob([$('readerSource').textContent],{type:'text/javascript'}));
-  try{reader=new Worker(url)}finally{URL.revokeObjectURL(url)}
+  // Keep the blob alive for the optional second worker during a burst.
+  readerURL=URL.createObjectURL(new Blob([$('readerSource').textContent],{type:'text/javascript'}));
+  try{reader=new Worker(readerURL)}catch(err){releaseReader();throw err}
   reader.onmessage=({data:{id,result,error}})=>{
    const job=jobs.get(id);
    if(!job)return;
@@ -49,10 +55,13 @@ function processFrame(media,previous,companions=[]){
  const id=++jobNumber,lock=media===video&&!phone()&&(previous||review?.recovering)?boardLock:null;
  // Only move scans have a previous board. Never record the framing monitor.
  const record=previous&&cameraDebug?.capture(media,frame,companions,lock);
+ // Transfer the actual buffers. Structured cloning ImageData itself can
+ // copy its pixels even when its backing buffer is in the transfer list.
+ const packet=({width,height,data})=>({width,height,data});
  const task=new Promise((resolve,reject)=>{
   jobs.set(id,{resolve,reject});
   const usedBlanks=previous?Object.values(board).filter(t=>t.v===0).length:0;
-  reader.postMessage({id,frame,previous,lock,companions,usedBlanks,english:english(),allowCrop:media!==video,trace:record?[]:undefined},
+  reader.postMessage({id,frame:packet(frame),previous,lock,companions:companions.map(packet),usedBlanks,english:english(),allowCrop:media!==video,trace:record?[]:undefined},
    [frame,...companions].map(f=>f.data.buffer));
  });
  if(record)task.then(record,()=>record());
@@ -62,23 +71,26 @@ async function readBurst(previous,token){
  // Span several actual camera frames without depending on the refresh rate.
  // Keep the last frame as the reference so an early hand can drop out.
  const frameNumber=()=>video.getVideoPlaybackQuality?.().totalVideoFrames||video.currentTime;
+ const surface=canvas(1,1);
  let retriedSplit=false;
  for(let attempt=0;attempt<3;attempt++){
   const companions=[];
   let last=-1;
   for(let i=0;i<5;i++){
+   const start=performance.now();
    if(token!==camEpoch||!liveStream()||video.paused)throw Error('stale camera');
    if(video.readyState>=2&&frameNumber()!==last){
     if(companions.length===2)break;
     last=frameNumber();
-    companions.push(captureFrame(video));
+    companions.push(captureFrame(video,surface));
    }
-   await new Promise(resolve=>setTimeout(resolve,90));
+   // Keep the 90 ms separation, counting camera readback toward it.
+   await new Promise(resolve=>setTimeout(resolve,Math.max(0,90-(performance.now()-start))));
   }
   if(token!==camEpoch||!liveStream()||video.paused||video.readyState<2)throw Error('stale camera');
   if(last===frameNumber())companions.pop();
   if(!companions.length)continue;
-  const result=await processFrame(video,previous,companions);
+  const result=await processFrame(video,previous,companions,surface);
   if(token!==camEpoch||attempt===2)return result;
   if(result.reason==='disagreement'&&!retriedSplit){retriedSplit=true;continue}
   if(result.reason!=='motion')return result;
@@ -437,6 +449,10 @@ function chooseReading(){
 }
 function omitTile(i){
  review.omitted.add(i);chooseReading();
+ // The old tile is now an empty button. Enter would activate it again
+ // and relocate the move. Only hand off to Confirm for a valid play.
+ if(!phone()&&!review.retry&&!$('scan').disabled)$('scan').focus({preventScroll:true});
+ else if(document.activeElement===cells[i])cells[i].blur();
 }
 function renderCameraTurn(valid){
  const camera=cameraLayout(),busy=phase==='reading',pending=reviewing();

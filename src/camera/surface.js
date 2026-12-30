@@ -55,7 +55,7 @@ function raster(frame,m,coeff,{shift,spread}){
   const b=y+dot(row,coeff[1])+shift[1]+(y-7.5)*spread;
   return range(3,k=>m[3*k]*a+m[3*k+1]*b+m[3*k+2]);
  });
- const data=new Uint8ClampedArray(768*768*4);
+ const data=new Uint8ClampedArray(768*768*4),{width,height,data:source}=frame;
  for(let y=0,p=0;y<768;y++)for(let x=0;x<768;x++,p+=4){
   const k=Math.floor(y/24)*33+Math.floor(x/24),u=(x%24+.5)/24,v=(y%24+.5)/24;
   const a=knots[k],b=knots[k+1],c=knots[k+33],d=knots[k+34];
@@ -63,8 +63,14 @@ function raster(frame,m,coeff,{shift,spread}){
   const z=a[2]*l+b[2]*r+c[2]*s+d[2]*t;
   const px=(a[0]*l+b[0]*r+c[0]*s+d[0]*t)/z,py=(a[1]*l+b[1]*r+c[1]*s+d[1]*t)/z;
   data[p+3]=255;
-  if(px>=0&&py>=0&&px<frame.width&&py<frame.height)
-   for(let j=0;j<3;j++)data[p+j]=sample(frame.data,frame.width,frame.height,px,py,4,j);
+  // All three channels share the same source neighbours and weights.
+  if(px>=0&&py>=0&&px<width&&py<height){
+   const sx=Math.min(px,width-1.001),sy=Math.min(py,height-1.001);
+   const ix=sx|0,iy=sy|0,fx=sx-ix,fy=sy-iy,i=(iy*width+ix)*4,j=i+width*4;
+   for(let c=0;c<3;c++)
+    data[p+c]=(source[i+c]*(1-fx)+source[i+c+4]*fx)*(1-fy)
+     +(source[j+c]*(1-fx)+source[j+c+4]*fx)*fy;
+  }
  }
  return {data,width:768,height:768};
 }

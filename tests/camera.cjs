@@ -6,7 +6,7 @@ const path=require('node:path');
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
 const source=html.match(/<script type="text\/plain" id="readerSource">([\s\S]+?)<\/script>/)[1];
 const worker=new Function('self',source+`
-return {analyseFrame,stablePair,checkStrokes,rotatePixels,detectBlanks,
+return {analyseFrame,stablePair,checkStrokes,rotatePixels,detectBlanks,coversSquare,extreme,
  confirmedCells,connected,ABC,premium,classifyGlyph,readGlyph,acrossGlare,shadowLink,
  coarse,readFaces,luminance,sample,rotateCell,oneTurn,bridgeBlank,lineThrough,moveKey,compareMoves,
  init:()=>bank??=makeBank()}`)({});
@@ -159,6 +159,43 @@ test('a shifted bonus cannot impersonate a blank, and a real blank still counts'
  assert.ok(cells[2].blank);
 });
 
+test('a tile edge over bare board and a bright bonus are not faces',()=>{
+ const frame={width:64,height:64,data:new Uint8ClampedArray(64*64*4)};
+ const coeff=[Array(16).fill(0),Array(16).fill(0)];
+ const stock=[.95,.95,.95],faint={level:245,low:190,peak:.89};
+ function covered(p,rgb,t=faint){
+  // Map the square to the miniature frame. A projecting white tile edge
+  // covers only the top strip. The centre shows what is underneath it.
+  const m=[60,0,2-60*(p%15),0,60,2-60*Math.floor(p/15),0,0,1];
+  for(let i=0;i<64*64;i++)frame.data.set(i<64*22?[250,250,250]:rgb,i*4);
+  return worker.coversSquare(frame,m,coeff,{p,...t},240,stock);
+ }
+ assert.equal(covered(113,[105,132,174]),false);
+ assert.equal(covered(113,[230,232,231]),true);
+ assert.equal(covered(32,[250,232,210]),false);
+ assert.equal(covered(32,[238,240,240]),true);
+ assert.equal(covered(32,[250,232,210],{...faint,peak:0,low:240}),false);
+});
+
+test('a bright rim can hide a blank between two real faces only with full coverage',()=>{
+ function blank({hidden=-1,base=226,level=225,indices=[111,113]}={}){
+  const tile={peak:0,level,chroma:[1,1,1],low:level-4,edge:.8*level,brightEdge:level,
+   flat:true,pixels:new Uint8Array(64*64).fill(level)};
+  const tiles=Array.from({length:225},(_,p)=>({...tile,p,unseen:true}));
+  for(const p of indices)tiles[p]={...tile,p,peak:.93,ranks:[]};
+  tiles[112]={...tile,p:112};
+  worker.detectBlanks(tiles,()=>base,t=>t.p!==hidden);
+  return !!tiles[112].blank;
+ }
+ assert.equal(blank(),true);
+ assert.equal(blank({indices:[97,127]}),true);
+ assert.equal(blank({hidden:112}),false);
+ assert.equal(blank({hidden:113}),false);
+ assert.equal(blank({base:205}),false);
+ assert.equal(blank({indices:[111,127]}),false);
+ assert.equal(blank({level:253,base:254}),false);
+});
+
 // Isolate the tie-break from template scores and exercise all orientations.
 function glyph(first,other,strokes,k,margin=.01){
  const ink=new Uint8Array(64*64).fill(250);
@@ -260,6 +297,8 @@ test('shadow recovery needs two opposing neighbours and independent agreement',(
  assert.equal(worker.shadowLink(tiles,dark,0,false),false);
  tiles[113]=candidate(113,'S');
  assert.equal(worker.shadowLink(tiles,dark,0,false),true);
+ assert.equal(worker.shadowLink(tiles,dark,0,false,[97,82]),true);
+ assert.equal(worker.shadowLink(tiles,dark,0,false,[96,97]),false);
  dark.pixels.fill(120);
  assert.equal(worker.shadowLink(tiles,dark,0,false),false);
 });
@@ -403,4 +442,57 @@ test('a previous word anchors a tilted crossing even with a hidden centre tile',
  const cells=crookedRead([[82,'B',0,0,0],[97,'Y',0,0,0],[127,'I',0,0,0],[142,'V',0,0,0],
   [113,'U',0,-12,-17],[114,'N',0,-12,17,2],[115,'T',0,-14,-17,0]],saved,1);
  assert.deepEqual({...cells,...saved},{...saved,113:'U',114:'N',115:'T'});
+});
+
+test('block extrema equal a clipped square window, including partial edge blocks',()=>{
+ for(const [w,h,r] of [[1,6,2],[5,11,0],[7,4,3],[35,28,8],[42,37,2]]){
+  const image=Uint8Array.from({length:w*h},(_,i)=>(i*613+i*i*31+19)&255);
+  for(const maximum of [true,false]){
+   const actual=worker.extreme(image,w,h,r,maximum);
+   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    let ref=maximum?0:255;
+    for(let v=Math.max(0,y-r);v<=Math.min(h-1,y+r);v++)
+     for(let u=Math.max(0,x-r);u<=Math.min(w-1,x+r);u++)
+      ref=(maximum?Math.max:Math.min)(ref,image[v*w+u]);
+    assert.equal(actual[y*w+x],ref);
+   }
+  }
+ }
+});
+
+test('history verifies only visible prior tiles, even after turning the board',()=>{
+ const previous={112:'S',127:'A',142:'N',157:'D',158:'A',173:'N'};
+ const items=Object.entries(previous).filter(([p])=>p!=='142').map(([p,c])=>[+p,c,0,0,0]);
+ items.push([174,'E',-1,2,4],[189,'L',2,1,-6]);
+ const m=[48,0,23.5,0,48,23.5,0,0,1];
+ for(let k=0;k<4;k++){
+  const reading=worker.readFaces(crookedFrame(items,k),{m},false,undefined,previous);
+  assert.equal(reading.best,(4-k)%4);
+  const {verified,cells}=reading.views[reading.best];
+  assert.ok(verified.length>=3);
+  assert.ok(verified.every(p=>previous[p]&&previous[p]===cells[p]));
+  assert.equal(cells[142],undefined);
+  assert.deepEqual({...previous,...cells},{...previous,174:'E',189:'L'});
+ }
+ const weak=worker.readFaces(crookedFrame(items),{m},false,undefined,{112:'S',127:'A'});
+ assert.ok(weak.views.every(v=>!v.verified.length));
+});
+
+test('a failed companion worker retries the same pixels locally and stays disabled',async()=>{
+ let starts=0,stops=0;
+ class BrokenWorker{
+  constructor(){starts++}
+  postMessage(){queueMicrotask(()=>this.onerror({preventDefault(){}}))}
+  terminate(){stops++}
+ }
+ const self={location:{protocol:'blob:',href:'blob:test'},navigator:{hardwareConcurrency:4}};
+ const analyse=new Function('self','Worker',source+';return analyseFrame')(self,BrokenWorker);
+ const lock=(await worker.analyseFrame(board())).calibration;
+ for(let i=0;i<2;i++){
+  const result=await analyse(board(),{},false,false,lock,[board(),board()],0,[]);
+  assert.equal(result.parallel,false);
+  assert.equal(result.consensus,'unchanged');
+  assert.deepEqual(result.trace.map(t=>t.status),['unused','read','read']);
+ }
+ assert.equal(starts,1);assert.equal(stops,1);
 });

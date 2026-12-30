@@ -95,8 +95,31 @@ async function inferBlanks(view,previous){
  }
  return guesses;
 }
-async function readPosition(frame,fit,previous,english,usedBlanks,geometry){
- const reading=readFaces(frame,fit,english,geometry,previous);
+// The first two steady frames are always needed. Use one extra core when
+// available. Keep a local copy so a failed helper can be retried serially.
+// The helper only reads faces. Dictionary loading and voting stay here.
+let helper,helperBusy=false;
+function parallelFaces(frame,m,previous,english,geometry){
+ if(helperBusy||helper===null||typeof Worker==='undefined'||
+    !(self.navigator?.hardwareConcurrency>=2)||self.location?.protocol!=='blob:')return;
+ try{helper??=new Worker(self.location.href)}catch{helper=null;return}
+ helperBusy=true;
+ return new Promise(resolve=>{
+  const timer=setTimeout(()=>finish(null),15000);
+  function finish(result){
+   clearTimeout(timer);
+   helper.onmessage=helper.onerror=helper.onmessageerror=null;
+   if(!result){helper.terminate();helper=null}
+   helperBusy=false;
+   resolve(result);
+  }
+  helper.onmessage=e=>finish(e.data?.result);
+  helper.onerror=helper.onmessageerror=e=>{e.preventDefault();finish(null)};
+  try{helper.postMessage({frame,m,previous,english,geometry})}catch{finish(null)}
+ });
+}
+async function readPosition(frame,fit,previous,english,usedBlanks,geometry,parallel){
+ const reading=parallel||readFaces(frame,fit,english,geometry,previous);
  const selected=alignReading(reading,previous);
  const view=reading.views[selected];
  const guesses=english?{}:await inferBlanks(view,previous);
@@ -120,8 +143,8 @@ async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=nu
  if(trace)for(const sample of [...companions,frame])
   trace.push({status:sample===frame||steady.includes(sample)?'unused':'motion'});
  if(companions.length&&!steady.length)return {...grid,ready:false,reason:'motion'};
- async function read(sample,geometry){
-  const result=await readPosition(sample,fit,previous,english,usedBlanks,geometry);
+ async function read(sample,geometry,parallel){
+  const result=await readPosition(sample,fit,previous,english,usedBlanks,geometry,parallel);
   if(trace){
    const {selected,views,guesses,ambiguous}=result;
    trace[sample===frame?companions.length:companions.indexOf(sample)]=
@@ -134,22 +157,37 @@ async function analyseFrame(frame,previous,allowCrop=false,english=false,lock=nu
   // All stable frames use the same physical grid. Only the transform is
   // shared. Read letters and blanks from each frame's own pixels.
   const geometry={coeff:surfaceFit(frame,fit.m),plane:facePlane(fit.m)};
-  reading=await compareMoves([frame,...steady],(sample,index)=>{
-   if(sample!==frame){
+  const companion=parallelFaces(steady[0],fit.m,previous,english,geometry);
+  reading=await compareMoves([frame,...steady],async(sample,index)=>{
+   // Spend the full template search on the deciding frame when the two
+   // newest readings could not establish a complete move.
+   const parallel=index===1&&await companion;
+   if(index===1)grid.parallel=!!parallel;
+   if(index&&!parallel){
     sample.gray=luminance(sample);
     sample.inverted=false; // footprint() needs the original brightness
    }
-   // Spend the full template search on the deciding frame when the two
-   // newest readings could not establish a complete move.
-   return read(sample,{...geometry,full:index===2});
+   return read(sample,{...geometry,full:index===2},parallel);
   },previous,english,usedBlanks);
  }else reading=await read(frame);
  return {...grid,...reading,samples:steady.length+1,ocrMs:Math.round(performance.now()-start-grid.gridMs)};
 }
-self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks,trace}})=>{
+self.onmessage=async({data:{id,frame,previous,allowCrop,english,lock,companions,usedBlanks,trace,m,geometry}})=>{
  try{
+  if(geometry){
+   frame.gray=luminance(frame);
+   frame.inverted=false;
+   const result=readFaces(frame,{m},english,geometry,previous);
+   delete result.preview;
+   self.postMessage({result});
+   return;
+  }
   const result=await analyseFrame(frame,previous,allowCrop,english,lock,companions,usedBlanks,trace);
-  self.postMessage({id,result},result.preview?[result.preview.buffer]:[]);
+  // The review UI only needs the grid, proposed letters and diagnostics.
+  delete result.preview;
+  self.postMessage({id,result});
+  // Use the time between a successful framing check and the first move.
+  if(!previous&&result.ready)bank??=makeBank();
  }catch{
   self.postMessage({id,error:true});
  }

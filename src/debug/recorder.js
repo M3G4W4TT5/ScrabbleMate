@@ -60,14 +60,15 @@ function reading({view,selected,guesses,ambiguous},before){
  return {rotation:selected,ambiguous,word:raw,start:raw?pos(start):undefined,
   direction:raw?(dir===1?'across':'down'):undefined,error,
   cells:squares(view.cells),uncertain:view.uncertain.map(pos),blanks:view.blanks.map(pos),
+  verified:(view.verified||[]).map(pos),
   guesses:squares(guesses),inferred:view.inferred===undefined?undefined:pos(view.inferred),
   blankOffsets:marked};
 }
 function describe(result,before){
  if(!result)return {reason:'interrupted'};
- const {ready,detected,reason,consensus,compared,samples,tracked,path,confidence,
+ const {ready,detected,reason,consensus,compared,samples,tracked,parallel,path,confidence,
   boardToImage,gridMs,ocrMs,selected,views}=result;
- const info={ready,detected,reason,consensus,compared,samples,tracked,path,confidence,boardToImage,gridMs,ocrMs};
+ const info={ready,detected,reason,consensus,compared,samples,tracked,parallel,path,confidence,boardToImage,gridMs,ocrMs};
  if(views){
   const view=views[selected],move=proposedMove(view,before,result.guesses);
   info.reading=reading({...result,view},before);

@@ -68,25 +68,33 @@ function sample(data,w,h,x,y,stride=1,c=0){
  const u=x|0,v=y|0,a=x-u,b=y-v,i=(v*w+u)*stride+c,j=i+w*stride;
  return (data[i]*(1-a)+data[i+stride]*a)*(1-b)+(data[j]*(1-a)+data[j+stride]*a)*b;
 }
-// A running extremum in each direction. Used for morphology of masks and ink.
+// A window of width 2r+1 spans a suffix and a prefix of adjacent blocks.
+// Transpose during the write so both passes read consecutive pixels.
 function extreme(src,w,h,r,maximum){
- function pass(src,n,lines,step,offset){
-  const out=new Uint8Array(src.length),q=new Int32Array(n);
-  for(let line=0,base=0;line<lines;line++,base+=offset){
-   let head=0,end=0;
-   for(let i=0;i<n+r;i++){
-    if(i<n){
-     const x=src[base+i*step];
-     while(end>head&&(maximum?src[base+q[end-1]*step]<=x:src[base+q[end-1]*step]>=x))end--;
-     q[end++]=i;
+ // Complement bytes for minima. Zero is neutral for a padded maximum.
+ const block=2*r+1,xor=maximum?0:255;
+ function pass(input,n,lines){
+  const out=new Uint8Array(input.length);
+  const last=Math.min(n+r,Math.ceil(n/block)*block);
+  const forward=new Uint8Array(n+r),back=new Uint8Array(n+r);
+  for(let y=0,base=0;y<lines;y++,base+=n){
+   for(let start=0;start<n;start+=block){
+    const end=Math.min(n,start+block);
+    let a=0,b=0;
+    for(let i=start,j=end-1;i<end;i++,j--){
+     forward[i]=a=Math.max(a,input[base+i]^xor);
+     back[j+r]=b=Math.max(b,input[base+j]^xor);
     }
-    if(q[head]<i-2*r)head++;
-    if(i>=r)out[base+(i-r)*step]=src[base+q[head]*step];
+   }
+   // Extend the last prefix only as far as the partial block.
+   forward.fill(forward[n-1],n,last);
+   for(let i=0,k=y;i<n;i++,k+=lines){
+    out[k]=Math.max(back[i],forward[i+r])^xor;
    }
   }
   return out;
  }
- return pass(pass(src,w,h,1,w),h,w,w,1);
+ return pass(pass(src,w,h),h,w);
 }
 function components(mask,w,h,diagonal,visit){
  const q=new Int32Array(mask.length),steps=diagonal?[-w-1,-w,-w+1,-1,1,w-1,w,w+1]:[-w,-1,1,w];
